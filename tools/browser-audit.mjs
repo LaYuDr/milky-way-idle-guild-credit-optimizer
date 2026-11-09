@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDevServer } from "./dev-server.js";
 import { runSteps } from "./check.mjs";
+import { auditRuntimeContracts } from "./browser-runtime-contracts.mjs";
 import { auditTrialFullscreen } from "./browser-trial-fullscreen.mjs";
 import { auditStorageTransfer } from "./browser-storage-transfer.mjs";
 import { auditConstructionTrials } from "./browser-construction-trials.mjs";
@@ -14,6 +15,8 @@ const SMALL = [320, 420, 610, 900];
 const suite = (flag, widths = WIDTHS, english = [320, 610, 900]) => ({ flag, widths, english });
 export const SUITES = {
   layout: suite("layoutAudit", WIDTHS, []),
+  "plan-stability": suite("stabilityAudit", [320, 900], [320, 900]),
+  "runtime-contracts": suite("runtimeContractsAudit", [320, 900], [320, 900]),
   credit: suite("creditAudit", WIDTHS, [1200]),
   construction: suite("constructionAudit"),
   settings: suite("settingsAudit"),
@@ -27,7 +30,7 @@ export const SUITES = {
   "sidebar-integration": suite("sidebarIntegrationAudit", SMALL, [320, 610]),
   "sidebar-startup": suite("sidebarStartupAudit", [420], []),
   "construction-snapshot": suite("constructionSnapshotAudit", [420], []),
-  "token-guide": suite("tokenGuideAudit", [420], [])
+  "token-guide": suite("tokenGuideAudit", [420], [420])
 };
 
 export function auditPlan(argv) {
@@ -145,7 +148,18 @@ export async function runAuditCase(browser, baseURL, entry, directory, timeout =
       locale: entry.locale,
       auditPlans: "4"
     }).toString();
+    if (entry.name === "plan-stability") url.searchParams.set("layoutAudit", "1");
     await page.goto(url.href, { timeout, waitUntil: "domcontentloaded" });
+    if (entry.name === "runtime-contracts") {
+      result.report = await auditRuntimeContracts(page);
+      result.failures = reportFailures(entry.name, result.report);
+      return result;
+    }
+    if (entry.name === "plan-stability") {
+      await page.waitForFunction(() => globalThis.document.body.dataset.planStabilityReady === "true", null, {
+        timeout
+      });
+    }
     if (entry.name === "storage-transfer") {
       result.report = await auditStorageTransfer(page, path.join(directory, `${id}-verify.png`));
       return result;
@@ -279,7 +293,9 @@ async function main() {
   );
   if (build.exitCode) return build.exitCode;
   const directory = build.directory;
-  const server = createDevServer();
+  // This run already built its artifacts. Rebuilding on every page/runtime request
+  // wastes work and can mix different source revisions within the same matrix.
+  const server = createDevServer({ build() {} });
   let browser;
   const results = [];
   let runError = null;

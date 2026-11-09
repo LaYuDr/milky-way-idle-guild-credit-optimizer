@@ -29,4 +29,32 @@ jobs:
         run: npm ci
 
       - name: Test, build, and verify generated artifacts
+        id: checks
         run: npm run check:ci
+
+      - name: Install Chromium for local fixtures
+        run: npx playwright install --with-deps chromium
+
+      - name: Smoke test browser integration
+        id: browser
+        run: npm run test:browser -- --suite sidebar-startup,construction-snapshot,token-guide
+
+      - name: Keep failed check logs
+        if: failure() && steps.checks.outcome == 'failure' && steps.checks.outputs.report-directory != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: check-logs
+          path: ${{ steps.checks.outputs.report-directory }}
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Keep failed browser logs
+        if: failure() && steps.browser.outputs.report-directory != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-smoke-logs
+          path: ${{ steps.browser.outputs.report-directory }}
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: error

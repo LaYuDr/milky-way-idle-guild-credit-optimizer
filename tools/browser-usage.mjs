@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
+import { browserLaunchOptions } from "./browser-options.mjs";
 
 // All documents and GM requests are fixtures. Never connects to a game or stats service.
 const directory = fs.mkdtempSync(path.resolve(".workbench/browser-usage-"));
@@ -61,7 +62,7 @@ const adapter = () => {
     };
   };
 };
-const browser = await chromium.launch({ channel: "chrome", headless: true });
+const browser = await chromium.launch(browserLaunchOptions());
 const results = [];
 try {
   for (const entry of cases) {

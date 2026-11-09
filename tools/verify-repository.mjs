@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { verifyPackageVersion } from "./package-version.mjs";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(SCRIPT_PATH), "..");
@@ -42,6 +43,11 @@ for (const file of [
 }
 
 const packageVersion = JSON.parse(read("package.json")).version;
+try {
+  verifyPackageVersion(ROOT);
+} catch (error) {
+  problems.push(error.message);
+}
 if (!/^\d+\.\d+\.\d+$/.test(packageVersion)) problems.push("Invalid package version: " + packageVersion);
 
 const currentBundle = "dist/milky-way-idle-guild-assistant.user.js";

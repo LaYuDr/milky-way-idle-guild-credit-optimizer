@@ -29,7 +29,7 @@ export function checkPlan(argv, root = ROOT) {
   if (mode !== "quick") steps.push(script("build"), script("verify:repo"));
   if (mode === "ci") steps.push({ name: "clean-diff", command: "git", args: ["diff", "--exit-code"] });
   if (mode === "handoff") {
-    steps.push({ name: "diff-check", command: "git", args: ["diff", "--check"] }, script("release:dry-run"));
+    steps.push({ name: "diff-check", command: "git", args: ["diff", "--check"] });
   }
   return { mode, steps };
 }
@@ -47,10 +47,13 @@ function logTail(file, maxBytes = 6000) {
 }
 
 // Redirect directly to disk: verbose output cannot exhaust a pipe buffer or flood the model context.
-export function runSteps(steps, { root = ROOT, label = "check", print = console.log } = {}) {
+export function runSteps(steps, { root = ROOT, label = "check", print = console.log, githubOutput } = {}) {
   const workbench = path.join(root, ".workbench");
   fs.mkdirSync(workbench, { recursive: true });
   const directory = fs.mkdtempSync(path.join(workbench, `${label}-`));
+  if (githubOutput) {
+    fs.appendFileSync(githubOutput, `report-directory=${path.relative(root, directory).split(path.sep).join("/")}\n`);
+  }
   const results = [];
   let exitCode = 0;
   print(`日志：${directory}`);
@@ -105,7 +108,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   try {
     const { mode, steps } = checkPlan(process.argv.slice(2));
     if (mode === "quick") console.log("快速检查：只覆盖指定测试；不替代交付／发布前完整检查。");
-    process.exitCode = runSteps(steps).exitCode;
+    process.exitCode = runSteps(steps, {
+      githubOutput: mode === "ci" ? process.env.GITHUB_OUTPUT : undefined
+    }).exitCode;
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

@@ -79,53 +79,7 @@ ${usageBuild.metadata}// @grant        GM_addElement
 
 `;
 
-const SOURCE_FILES = [
-  "src/vendor/lz-string.js",
-  "src/runtime/storage-codec.js",
-  "src/market-data.js",
-  "src/market-dom.js",
-  "src/runtime/config.js",
-  "src/trial-history.js",
-  "src/runtime/profile-reader.js",
-  "src/runtime/profile-tooltips.js",
-  "src/bridge.js",
-  "src/item-name-catalog.js",
-  "src/release-info.js",
-  "src/guild-building-data.js",
-  "src/localization.js",
-  "src/core.js",
-  "src/runtime/upgrade-planning.js",
-  "src/shrine-guide.js",
-  "src/trial-display.js",
-  "src/runtime/storage.js",
-  "src/runtime/storage-transfer.js",
-  "src/runtime/scheduler.js",
-  "src/runtime/game-state.js",
-  "src/runtime/game-data.js",
-  "src/ui/dom.js",
-  "src/ui/labyrinth-prefill.js",
-  "src/ui/sidebar-dom.js",
-  "src/ui/sidebar-interaction.js",
-  "src/ui/sidebar-integration.js",
-  "src/ui/sortable.js",
-  "src/ui/styles.js",
-  "src/ui/construction-view.js",
-  "src/ui/trial-player-view.js",
-  "src/ui/profile-tooltip.js",
-  "src/ui/trial-screenshot.js",
-  "src/ui/trial-signup-warning.js",
-  "src/ui/trial-history-view.js",
-  "src/ui/shrine-effects.js",
-  "src/ui/shrine-picker.js",
-  "src/ui/upgrade-view.js",
-  "src/ui/storage-transfer-view.js",
-  "src/ui/settings-view.js",
-  "src/ui/shrine-guide-ui.js",
-  "src/ui/exchange-advisor.js",
-  "src/ui/panel-shell.js",
-  "src/ui/credit-view.js",
-  "src/userscript.js"
-];
+const SOURCE_FILES = require("./runtime-sources.js");
 const runtimeSource = SOURCE_FILES.map((file) => `// SOURCE: ${file}\n${source(file)}`).join("\n\n");
 const runtime = `// MWI_GUILD_CREDIT_RUNTIME\nwindow.MwiGuildCreditVersion = ${JSON.stringify(version)};\n\n${runtimeSource}`;
 const usage = usageBuild.buildUsage(root, "src/runtime/usage-client.js", "mwi_guild", "公会助手", version);
@@ -150,7 +104,7 @@ if (process.env.MWI_ARCHIVE_RELEASE === "1") {
 }
 
 const loader = `// ==UserScript==
-// @name         公会助手 开发加载器
+// @name         A公会助手 开发加载器
 // @namespace    https://www.milkywayidle.com/
 // @version      ${version}
 // @author       柆雨
@@ -230,5 +184,5 @@ const loader = `// ==UserScript==
 `;
 fs.writeFileSync(path.join(outputDirectory, "milky-way-idle-guild-credit-dev-loader.user.js"), loader);
 fs.writeFileSync(path.join(outputDirectory, "runtime.js"), runtime);
-fs.copyFileSync(path.join(root, "tools", "test-harness.html"), path.join(outputDirectory, "test-harness.html"));
+fs.writeFileSync(path.join(outputDirectory, "test-harness.html"), require("./harness-build.js").renderHarness(root));
 console.log(output);

@@ -1,6 +1,6 @@
 {
   "name": "milky-way-idle-guild-assistant",
-  "version": "1.2.77",
+  "version": "1.2.78",
   "private": true,
   "description": "Read-only guild assistant for Milky Way Idle: credit exchanges, shrine upgrades, construction planning, and trial history",
   "scripts": {
@@ -9,7 +9,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint \"src/**/*.js\" \"test/**/*.js\" \"tools/**/*.{js,mjs}\"",
     "test": "node --test --test-reporter=tap test/*.test.js",
-    "test:browser": "node tools/browser-audit.mjs",
+    "test:browser": "node tools/test-browser.mjs",
     "serve": "node tools/dev-server.js",
     "verify:repo": "node tools/verify-repository.mjs",
     "check": "node tools/check.mjs full",

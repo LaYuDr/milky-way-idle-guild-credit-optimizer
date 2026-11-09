@@ -16,7 +16,7 @@ WebSocket arbitration path.
   hydration and refresh scheduling.
 - `src/ui/`: feature rendering; `src/localization.js`: Chinese and English copy.
 - `src/userscript.js`: composition, sidebar integration and lifecycle only.
-- `tools/build.js`: deterministic build. Add new runtime modules to `SOURCE_FILES`
+- `tools/build.js`: deterministic build. Add new runtime modules to `tools/runtime-sources.js`
   before `src/userscript.js` and update the module-order test.
 - `dist/`: generated current artifacts. `releases/vMAJOR.MINOR/`: immutable history.
   Generate through the build/release scripts; do not edit outputs by hand.
@@ -51,8 +51,9 @@ diff before deciding that a change is copy-only.
 
 During behavioral code iteration, use `npm run check:quick -- test/<affected>.test.js` with
 explicit tests; run the full suite when impact is unclear. Quick mode is not the
-handoff gate. `check:handoff` includes `check`, `git diff --check` and
-`release:dry-run`; do not run those again on unchanged inputs.
+handoff gate. `check:handoff` includes `check` and `git diff --check`; do not run those again
+on unchanged inputs. Release readiness is separate: use `release:dry-run` for
+release preparation or release-tool verification, not as a code handoff requirement.
 
 For browser checks use `npm run test:browser -- --suite <affected-suite>`;
 shared styles, localization logic or shell changes require every affected suite.

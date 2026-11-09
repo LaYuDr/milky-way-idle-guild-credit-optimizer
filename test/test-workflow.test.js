@@ -26,7 +26,7 @@ test("快速检查拒绝空范围、参数注入和不存在的测试；完整�
   );
   assert.deepEqual(
     checkPlan(["handoff"]).steps.map((step) => step.name),
-    [...full, "diff-check", "release:dry-run"]
+    [...full, "diff-check"]
   );
   assert.deepEqual(checkPlan(["ci"]).steps.at(-1).args, ["diff", "--exit-code"]);
 });
@@ -36,6 +36,7 @@ test("检查运行器保留大日志和退出码，失败后不执行后续命�
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mwi-check-test-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const output = [];
+  const githubOutput = path.join(root, "github-output");
   const result = runSteps(
     [
       {
@@ -52,7 +53,7 @@ test("检查运行器保留大日志和退出码，失败后不执行后续命�
         args: ["-e", 'require("node:fs").writeFileSync("should-not-exist", "bad");']
       }
     ],
-    { root, print: (line) => output.push(line) }
+    { root, print: (line) => output.push(line), githubOutput }
   );
   assert.equal(result.exitCode, 7);
   assert.equal(result.results.length, 1);
@@ -65,6 +66,10 @@ test("检查运行器保留大日志和退出码，失败后不执行后续命�
   const summary = JSON.parse(fs.readFileSync(path.join(result.directory, "summary.json"), "utf8"));
   assert.equal(summary.planned, 2);
   assert.equal(summary.completed, 1);
+  assert.equal(
+    fs.readFileSync(githubOutput, "utf8"),
+    `report-directory=${path.relative(root, result.directory).split(path.sep).join("/")}\n`
+  );
 });
 
 test("检查运行器将启动失败和超时视为失败，成功保留环境和摘要", async (t) => {
@@ -154,4 +159,38 @@ test("浏览器报告拒绝空检查、非布尔真值、初始化错误、溢�
     queue: { visibleStepCount: 0 }
   };
   assert.deepEqual(reportFailures("construction", construction), ["interactions.checks.drag"]);
+});
+
+test("统一浏览器入口包含独立套件，统计检查先构建，所有入口共享浏览器选择", async () => {
+  const { browserPlan, EXTRA_SUITES } = await import("../tools/test-browser.mjs");
+  const { SUITES } = await import("../tools/browser-audit.mjs");
+  const { browserLaunchOptions } = await import("../tools/browser-options.mjs");
+  const all = browserPlan(["--suite", "all", "--channel", "chrome"]);
+  assert.deepEqual(all.suites, [...Object.keys(SUITES), ...Object.keys(EXTRA_SUITES)]);
+  assert.equal(all.steps[0].name, "matrix");
+  for (const step of all.steps.slice(1)) {
+    assert.equal(step.env.MWI_BROWSER_CHANNEL, "chrome");
+    assert.ok(fs.existsSync(path.resolve(__dirname, "..", step.args[0])));
+  }
+  const usage = browserPlan(["--suite", "usage"]);
+  assert.deepEqual(
+    usage.steps.map((step) => step.name),
+    ["build", "usage"]
+  );
+  assert.equal(usage.steps[0].env.MWI_ARCHIVE_RELEASE, "0");
+  assert.equal(browserPlan(["--suite", "persistence,persistence"]).steps.length, 1);
+  for (const argv of [
+    [],
+    ["--suite", "missing"],
+    ["--suite", "all", "--widths", "320"],
+    ["--suite", "usage", "--locales", "en"],
+    ["--suite", "usage", "--channel", "unknown"],
+    ["--suite", "usage", "--suite", "trials"]
+  ])
+    assert.throws(() => browserPlan(argv));
+  const subset = browserPlan(["--suite", "trials", "--widths", "320", "--locales", "en"]);
+  assert.equal(subset.steps.length, 1);
+  assert.deepEqual(browserLaunchOptions("chromium"), { headless: true });
+  assert.deepEqual(browserLaunchOptions("chrome"), { headless: true, channel: "chrome" });
+  assert.throws(() => browserLaunchOptions("unknown"));
 });

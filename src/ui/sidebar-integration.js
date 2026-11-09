@@ -105,7 +105,7 @@
       restoreFocusWrites();
     }
 
-    function mutations(records) {
+    function processMutations(records) {
       if (destroyed) return;
       if (state.creditTab?.dataset.mwiCreditSuperseded === "true") return onChange();
       if (!integration || !state.creditTab?.isConnected || !state.panel?.isConnected) return onChange();
@@ -128,6 +128,20 @@
       onChange();
     }
 
+    let reconciling = false;
+    function mutations(records) {
+      if (destroyed) return;
+      observer.disconnect();
+      reconciling = true;
+      try {
+        processMutations(records);
+      } finally {
+        reconciling = false;
+        observedRoot = null;
+        watch(integration);
+      }
+    }
+
     function watch(found) {
       if (destroyed) return;
       if (integration?.tabBar !== found?.tabBar) {
@@ -138,10 +152,11 @@
       }
       integration = found;
       const root = found?.panelHost.parentElement?.parentElement || documentRef.documentElement;
-      if (observedRoot === root) return;
+      if (reconciling || observedRoot === root) return;
       observer?.disconnect();
       observedRoot = root;
-      observer = new windowRef.MutationObserver(mutations);
+      observer ||= new windowRef.MutationObserver(mutations);
+      observer.observe(documentRef.documentElement, { childList: true, subtree: true });
       observer.observe(root, {
         childList: true,
         subtree: true,
@@ -176,7 +191,7 @@
       state,
       onActivate: show,
       onDeactivate: selection.hide,
-      onChange: schedule
+      onChange: refresh
     });
     let pending = null;
     let interval = null;

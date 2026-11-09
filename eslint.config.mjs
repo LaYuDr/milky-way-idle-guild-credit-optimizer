@@ -79,5 +79,12 @@ export default [
     languageOptions: {
       sourceType: "module"
     }
+  },
+  {
+    files: ["tools/harness/**/*.js"],
+    languageOptions: {
+      sourceType: "script",
+      globals: globals.browser
+    }
   }
 ];

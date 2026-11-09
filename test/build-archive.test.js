@@ -31,6 +31,10 @@ test("构建只在正式发布时创建不可变历史归档", (context) => {
   fs.cpSync(path.join(projectRoot, "src"), path.join(root, "src"), { recursive: true });
   fs.copyFileSync(path.join(projectRoot, "tools", "build.js"), path.join(root, "tools", "build.js"));
   fs.copyFileSync(path.join(projectRoot, "tools", "usage-build.js"), path.join(root, "tools", "usage-build.js"));
+  for (const file of ["runtime-sources.js", "harness-build.js"]) {
+    fs.copyFileSync(path.join(projectRoot, "tools", file), path.join(root, "tools", file));
+  }
+  fs.cpSync(path.join(projectRoot, "tools/harness"), path.join(root, "tools/harness"), { recursive: true });
   fs.copyFileSync(path.join(projectRoot, "tools", "test-harness.html"), path.join(root, "tools", "test-harness.html"));
 
   const normalBuild = runBuild(root, false);
@@ -48,6 +52,20 @@ test("构建只在正式发布时创建不可变历史归档", (context) => {
   assert.equal(fs.readFileSync(legacyPath, "utf8"), currentBundle);
   assert.match(currentBundle, /^\/\/ @name:en\s+Milky Way Idle Guild Assistant$/m);
   const metadata = currentBundle.split("// ==/UserScript==", 1)[0];
+  const field = (name) => [...metadata.matchAll(new RegExp(`^// @${name}\\s+(.+)$`, "gm"))].map((match) => match[1]);
+  assert.deepEqual(field("author"), ["柆雨"]);
+  assert.deepEqual(field("license"), ["MIT"]);
+  assert.deepEqual(field("sandbox"), ["raw"]);
+  assert.deepEqual(field("match"), ["https://www.milkywayidle.com/*", "https://www.milkywayidlecn.com/*"]);
+  for (const grant of ["GM_addElement", "unsafeWindow"]) assert.ok(field("grant").includes(grant));
+  assert.deepEqual(field("homepageURL"), ["https://github.com/LaYuDr/milky-way-idle-guild-credit-optimizer"]);
+  const runtime = fs.readFileSync(path.join(root, "dist/runtime.js"), "utf8");
+  const bundledModules = [...runtime.matchAll(/^\/\/ SOURCE: (.+)$/gm)].map((match) => match[1]);
+  assert.deepEqual(bundledModules, require("../tools/runtime-sources.js"));
+  assert.equal(
+    fs.readFileSync(path.join(root, "dist/test-harness.html"), "utf8"),
+    require("../tools/harness-build.js").renderHarness(root)
+  );
   const releaseUrl = "https://update.greasyfork.org/scripts/586873/%E5%85%AC%E4%BC%9A%E5%8A%A9%E6%89%8B.user.js";
   assert.match(metadata, /^\/\/ @version\s+9\.9\.9$/m);
   assert.deepEqual(

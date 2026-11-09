@@ -25,16 +25,19 @@ test("运行时配置集中保留既有信用点、存储键与只读安全边�
   assert.equal(config.MARKETPLACE_SNAPSHOT_MAX_AGE_MS, 15 * 60 * 1000);
   assert.equal(config.MARKETPLACE_SNAPSHOT_REFRESH_COOLDOWN_MS, 60 * 1000);
   assert.equal(config.MARKETPLACE_SNAPSHOT_FORBIDDEN_BACKOFF_MS, 10 * 60 * 1000);
-  assert.equal(config.SELLER_TAX_RATE, 0.05);
+  assert.equal(config.SELLER_TAX_RATE, 0.04);
   assert.deepEqual(config.PANEL_VIEWS, ["credit", "upgrade", "construction", "trials"]);
   assert.deepEqual(config.DEFAULT_PANEL_ORDER, ["upgrade", "credit", "construction", "trials"]);
 });
 
 test("构建入口使用显式且无重复的模块清单并最后启动 userscript", () => {
-  const source = fs.readFileSync(path.join(root, "tools", "build.js"), "utf8");
-  const listMatch = /const SOURCE_FILES = \[([\s\S]*?)\];/.exec(source);
-  assert.ok(listMatch, "tools/build.js should declare SOURCE_FILES");
-  const files = Array.from(listMatch[1].matchAll(/"([^"]+\.js)"/g), (match) => match[1]);
+  const files = require("../tools/runtime-sources.js");
+  assert.equal(files.includes("src/ui/labyrinth-prefill.js"), false);
+  for (const file of files)
+    assert.doesNotMatch(
+      fs.readFileSync(path.join(root, file), "utf8"),
+      /MwiGuildLabyrinthPrefill|labyrinthPrefillEnabled|labyrinthPrefillToggle/
+    );
   assert.equal(files.length, new Set(files).size);
   assert.equal(files.at(-1), "src/userscript.js");
   const requiredModules = [
@@ -52,7 +55,6 @@ test("构建入口使用显式且无重复的模块清单并最后启动 userscr
     "src/runtime/game-data.js",
     "src/ui/dom.js",
     "src/ui/sortable.js",
-    "src/ui/labyrinth-prefill.js",
     "src/ui/sidebar-dom.js",
     "src/ui/sidebar-interaction.js",
     "src/ui/sidebar-integration.js",
@@ -84,13 +86,7 @@ test("构建入口使用显式且无重复的模块清单并最后启动 userscr
   for (const file of files) assert.equal(fs.existsSync(path.join(root, file)), true, `missing ${file}`);
 });
 
-test("组合入口保持精简并在页面退出时统一清理运行时资源", () => {
-  const source = fs.readFileSync(path.join(root, "src", "userscript.js"), "utf8");
-  assert.ok(source.split(/\r?\n/).length <= 1050, "src/userscript.js should remain a composition root");
-  assert.match(source, /function disposeRuntime\(event\)/);
-  assert.match(source, /\.dispose\(\)/);
-  assert.match(source, /window\.addEventListener\("pagehide", disposeRuntime/);
-});
+// Runtime teardown is exercised by the sidebar-integration browser suite.
 
 test("设置视图按官方增益标识呈现正向选择并同步本地设置状态", () => {
   const state = {

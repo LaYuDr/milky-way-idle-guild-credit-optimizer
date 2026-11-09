@@ -2,9 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const guide = require("../src/shrine-guide.js");
+const config = require("../src/runtime/config.js");
 const exchangeAdvisorApi = require("../src/ui/exchange-advisor.js");
 const shrineGuideUiApi = require("../src/ui/shrine-guide-ui.js");
 
@@ -529,7 +528,7 @@ test("公会代币规划与数量提示开启时仍显示最优兑换推荐", ()
       window: { innerWidth: 1200, innerHeight: 800 },
       pageWindow: {},
       CREDIT_TYPES: [[creditItemHrid, "#4fcdb5"]],
-      SELLER_TAX_RATE: 0.05,
+      SELLER_TAX_RATE: config.SELLER_TAX_RATE,
       t: (key) => key,
       escapeHtml: String,
       formatNumber: String,
@@ -573,19 +572,6 @@ test("公会代币规划与数量提示开启时仍显示最优兑换推荐", ()
     if (previousGetComputedStyle === undefined) delete global.getComputedStyle;
     else global.getComputedStyle = previousGetComputedStyle;
   }
-});
-
-test("公会代币推荐会进入原生物品高亮，并提供双语代币数量详情", () => {
-  const projectFile = (relativePath) => fs.readFileSync(path.join(__dirname, "..", relativePath), "utf8");
-  const shrineGuideUi = projectFile("src/ui/shrine-guide-ui.js");
-  const localization = projectFile("src/localization.js");
-  assert.match(shrineGuideUi, /for \(const item of nativeRecommendedItems\(step\.recommendedItemHrid\)\)/);
-  assert.doesNotMatch(
-    shrineGuideUi,
-    /if \(step\.method === "market_item"\)\s*\{\s*for \(const item of nativeRecommendedItems/
-  );
-  assert.match(shrineGuideUi, /t\("guideTokenQuantityDetail"/);
-  assert.equal((localization.match(/guideTokenQuantityDetail:/g) || []).length, 2);
 });
 
 test("材料齐全后指向神龛，等级达到目标后完成", () => {

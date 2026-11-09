@@ -28,8 +28,9 @@ Before a release:
 npm run release:dry-run
 ```
 
-The dry run checks the branch, upstream state, repository identity, release
-whitelist, and ignored local work without changing files or using the network.
+The dry run checks the branch, locally cached upstream state, repository identity,
+release whitelist, and ignored local work without changing files or using the
+network. It does not prove the current remote state and is not a code handoff gate.
 
 ## Release
 
@@ -52,6 +53,26 @@ passes never bypass it. Browser/game verification remains a separate requirement
 when the change affects those boundaries.
 
 Never use git add . in this repository.
+
+## Version consistency and interrupted releases
+
+The release script updates `package.json` and both root version fields in
+`package-lock.json` together, preserving dependency records. Repository verification
+rejects version mismatches. A manually chosen higher package version is synchronized
+with the lockfile when the authorized release starts.
+
+Recovery accepts exactly one unpushed commit with a higher version than the local
+upstream reference, a package version update, and its corresponding archive. All
+changed commit paths must be release-eligible. Tracked working changes and new
+publishable files block recovery; unrelated local untracked drafts remain excluded.
+Multiple commits or a requested replacement version require manual review.
+
+Before pushing a recoverable commit, the script reruns `check:ci` with archival
+disabled, checks current/compatibility/archive bytes and versions, and confirms
+that HEAD and the relevant working files did not change during verification.
+Any failure prevents push. A recovery dry run only describes this plan; it neither
+runs these checks nor pushes. Remote and Greasy Fork verification still follow
+an authorized successful push.
 
 ## Rollback
 

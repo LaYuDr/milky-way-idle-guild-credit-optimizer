@@ -13,22 +13,6 @@ const gameStateApi = require("../src/runtime/game-state.js");
 const GUILD_TRIAL_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 const projectFile = (relativePath) => fs.readFileSync(path.join(__dirname, "..", relativePath), "utf8");
-const projectRuntimeSource = () => {
-  const sourceRoot = path.join(__dirname, "..", "src");
-  const files = [];
-  const visit = (directory) => {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) visit(file);
-      else if (entry.isFile() && entry.name.endsWith(".js")) files.push(file);
-    }
-  };
-  visit(sourceRoot);
-  return files
-    .sort()
-    .map((file) => fs.readFileSync(file, "utf8"))
-    .join("\n");
-};
 
 function createConstructionHarness({
   guildBuildingLevels = null,
@@ -1059,57 +1043,8 @@ test("缺少单级费用时不伪造建筑规划总计", () => {
   assert.deepEqual(result.steps, []);
 });
 
-test("公会建设模块进入构建、桥接、界面与响应式测试链路", () => {
-  const build = projectFile("tools/build.js");
-  const bridge = projectFile("src/bridge.js");
-  const userscript = projectRuntimeSource();
-  const harness = projectFile("tools/test-harness.html");
-  assert.match(build, /src\/guild-building-data\.js/);
-  assert.match(bridge, /guildBuildingLevels/);
-  assert.match(bridge, /guildBuildingDetails/);
-  assert.match(bridge, /lifetimeGuildPoints/);
-  assert.match(bridge, /currentWeekStartAt/);
-  assert.match(userscript, /data-role="view-construction"/);
-  assert.match(userscript, /buildGuildConstructionPlan/);
-  assert.match(userscript, /mwi-guild-building-planner-v1/);
-  assert.match(userscript, /exportGuildConstructionCsv/);
-  assert.match(userscript, /mwi-building-grid/);
-  assert.match(userscript, /mwi-building-tile/);
-  assert.match(userscript, /mwi-building-picker/);
-  assert.match(userscript, /data-role="toggle-building-picker"/);
-  assert.doesNotMatch(userscript, /data-role="pending-building-start"/);
-  assert.doesNotMatch(userscript, /data-role="pending-building-start-level"/);
-  assert.match(userscript, /mwi-construction-group/);
-  assert.match(userscript, /data-role="building-target"/);
-  assert.match(userscript, /data-role="toggle-building-steps"/);
-  assert.match(userscript, /mwi-construction-group-steps/);
-  assert.match(userscript, /mwi-construction-drag-handle/);
-  assert.match(userscript, /data-role="construction-affordable"/);
-  assert.match(userscript, /data-role="construction-budget-summary"/);
-  assert.match(userscript, /"next-week-guild-point-forecast"/);
-  assert.match(userscript, /data-role="guild-point-forecast-start-week"/);
-  assert.match(userscript, /data-role="guild-point-planning-weeks"/);
-  assert.match(userscript, /calculateGuildPointPlanningBudget/);
-  assert.match(userscript, /recordGuildPointObservation/);
-  assert.match(userscript, /save-manual-guild-point-history/);
-  assert.match(userscript, /mwi-guild-point-table-scroll/);
-  assert.doesNotMatch(userscript, /data-role="manual-guild-point-week"/);
-  assert.match(userscript, /supplementGuildPointHistory/);
-  assert.match(userscript, /constructionView\.syncGuildPointHistory\(\)/);
-  assert.match(userscript, /data-known-count=/);
-  assert.match(userscript, /data-role="construction-status-text" role="status" aria-live="polite" aria-atomic="true"/);
-  assert.match(userscript, /data-role="undo-clear-building-plans"/);
-  assert.match(userscript, /function applyGuildBuildingFilters/);
-  assert.match(userscript, /function guildBuildingIconMarkup/);
-  assert.match(userscript, /misc_sprite/);
-  assert.match(userscript, /mwi-building-icon/);
-  assert.doesNotMatch(userscript, /buildingRulesSnapshot/);
-  assert.match(harness, /constructionAudit/);
-  assert.match(harness, /constructionAuditReady/);
-});
-
 test("公会建设关键文案同时覆盖中文与英文", () => {
-  const localization = projectFile("src/localization.js");
+  const { STRINGS, createLocalizer } = require("../src/localization.js");
   for (const key of [
     "guildConstruction",
     "guildPointBudget",
@@ -1223,11 +1158,10 @@ test("公会建设关键文案同时覆盖中文与英文", () => {
     "copyBuildingPlan",
     "exportBuildingCsv"
   ]) {
-    assert.equal(
-      (localization.match(new RegExp(`${key}:`, "g")) || []).length,
-      2,
-      `${key} should exist in both locales`
-    );
+    for (const locale of ["zh-CN", "en"]) {
+      assert.ok(Object.hasOwn(STRINGS[locale], key), `${locale}: ${key}`);
+      assert.notEqual(createLocalizer(locale).t(key), key, `${locale}: ${key} resolves`);
+    }
   }
 });
 

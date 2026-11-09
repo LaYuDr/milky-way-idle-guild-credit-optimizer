@@ -58,7 +58,7 @@ current profile fields are displayed separately from historical trial levels.
 
 ## Build and artifact flow
 
-tools/build.js concatenates an explicit SOURCE_FILES list in dependency order.
+tools/build.js concatenates the explicit list in tools/runtime-sources.js in dependency order.
 Each boundary is marked in the generated runtime for debugging:
 
 ```text

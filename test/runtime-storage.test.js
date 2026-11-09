@@ -43,7 +43,6 @@ test("损坏的 UI 状态安全回退且旧版全选字段可迁移", () => {
     guildTokenValuesUpgradeCollapsed: false,
     guildTokenCreditHrids: [],
     autoGuildTokenBudget: null,
-    labyrinthPrefillEnabled: true,
     shrineGuideEnabled: false,
     maxConversionItemUnitPrice: null,
     guildShrineAutofillExcludedBuffHrids: [],
@@ -922,17 +921,17 @@ test("代币价值副本与原表的折叠偏好分别保存和恢复", () => {
   assert.equal(saved.guildTokenValuesUpgradeCollapsed, true);
 });
 
-test("迷宫预填开关默认开启，只接受明确关闭并持久化选择", () => {
-  for (const value of [undefined, null, "false", 0, true, false]) {
-    const api = createStorage(
-      memoryStorage({ [config.UI_STATE_STORAGE_KEY]: JSON.stringify({ labyrinthPrefillEnabled: value }) })
-    );
-    assert.equal(api.loadSavedPluginUiState().labyrinthPrefillEnabled, value !== false);
-  }
-  const storage = memoryStorage();
+test("旧迷宫预填设置不再由公会助手加载或保存", () => {
+  const storage = memoryStorage({ [config.UI_STATE_STORAGE_KEY]: JSON.stringify({ labyrinthPrefillEnabled: false }) });
   const api = createStorage(storage);
-  const state = { ...api.loadSavedPluginUiState(), guildTokenCreditHrids: new Set() };
-  state.labyrinthPrefillEnabled = false;
-  assert.equal(api.persistPluginUiState(state), true);
-  assert.equal(api.loadSavedPluginUiState().labyrinthPrefillEnabled, false);
+  const state = api.loadSavedPluginUiState();
+  assert.equal(Object.hasOwn(state, "labyrinthPrefillEnabled"), false);
+  assert.equal(
+    api.persistPluginUiState({ ...state, guildTokenCreditHrids: new Set(), labyrinthPrefillEnabled: true }),
+    true
+  );
+  assert.equal(
+    Object.hasOwn(JSON.parse(storage.getItem(config.UI_STATE_STORAGE_KEY)), "labyrinthPrefillEnabled"),
+    false
+  );
 });

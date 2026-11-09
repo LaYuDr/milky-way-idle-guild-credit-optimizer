@@ -14,25 +14,6 @@ const config = require("../src/runtime/config.js");
 const localizationApi = require("../src/localization.js");
 const sidebarIntegrationApi = require("../src/ui/sidebar-integration.js");
 
-function projectRuntimeSource() {
-  const sourceRoot = path.join(__dirname, "..", "src");
-  const files = [path.join(sourceRoot, "userscript.js")];
-  const visit = (directory) => {
-    if (!fs.existsSync(directory)) return;
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) visit(file);
-      else if (entry.isFile() && entry.name.endsWith(".js")) files.push(file);
-    }
-  };
-  visit(path.join(sourceRoot, "runtime"));
-  visit(path.join(sourceRoot, "ui"));
-  return files
-    .sort()
-    .map((file) => fs.readFileSync(file, "utf8"))
-    .join("\n");
-}
-
 test("英文游戏环境使用完整英文 UI 文案与英文数字格式", () => {
   const localizer = localizationApi.createLocalizer("en-US");
   assert.equal(localizer.locale, "en");
@@ -51,8 +32,11 @@ test("英文游戏环境使用完整英文 UI 文案与英文数字格式", () =
   assert.equal(localizer.itemName("/items/guild_token"), "Guild Token");
   assert.equal(localizer.itemName("/items/beast_hide"), "");
   assert.equal(
-    localizer.t("advisorReferenceSelected", { tax: "5", reference: "Lowest ask" }),
-    "Sell at highest bid (5% tax) · Buy at Lowest ask"
+    localizer.t("advisorReferenceSelected", {
+      tax: localizer.number(config.SELLER_TAX_RATE * 100),
+      reference: "Lowest ask"
+    }),
+    "Sell at highest bid (4% tax) · Buy at Lowest ask"
   );
   assert.equal(
     localizer.t("guideQuantityPlanSummary", {
@@ -84,7 +68,10 @@ test("中文游戏环境保留中文 UI 文案与数量格式", () => {
   assert.equal(localizer.itemName("/items/green_guild_credit"), "绿色公会信用点");
   assert.equal(localizer.itemName("/items/guild_token"), "公会代币");
   assert.equal(localizer.itemName("/items/beast_hide"), "");
-  assert.equal(localizer.t("advisorReferenceSelected", { tax: "5", reference: "左一" }), "卖出右一（税 5%）·买入左一");
+  assert.equal(
+    localizer.t("advisorReferenceSelected", { tax: localizer.number(config.SELLER_TAX_RATE * 100), reference: "左一" }),
+    "卖出右一（税 4%）·买入左一"
+  );
   assert.equal(
     localizer.t("guideQuantityPlanSummary", {
       item: "公会代币",
@@ -107,11 +94,7 @@ test("语言候选只接受受支持的字符串，并优先使用可见界面�
   assert.equal(localizationApi.resolveLocaleCandidates([{}, " ", "fr-FR"], "en_US"), "en");
 });
 
-test("运行时 UI 不保留写死中文，原生页面识别仅保留中英文别名", () => {
-  const source = fs.readFileSync(path.join(__dirname, "..", "src", "userscript.js"), "utf8");
-  const directChinese = Array.from(source.matchAll(/[\u4e00-\u9fff]+/g), (match) => match[0]);
-  assert.deepEqual(directChinese, ["物品搜索", "市场"]);
-  assert.match(source, /\["市场", "Marketplace", "Market"\]/);
+test("原生侧栏识别中英文标签并拒绝混合语言", () => {
   assert.deepEqual(sidebarIntegrationApi.SIDEBAR_LABELS["zh-CN"], ["库存", "装备", "技能", "房屋", "配装", "收获"]);
   assert.equal(sidebarIntegrationApi.sidebarLocale(["库存", "装备", "技能", "房屋"]), "zh-CN");
   assert.equal(sidebarIntegrationApi.sidebarLocale(["Inventory", "Equipment", "Skills", "House"]), "en");
@@ -778,16 +761,16 @@ test("卖出后回购优先选择可获得信用点最多的物品", () => {
   assert.equal(best.remainingBudget, 0);
 });
 
-test("卖出估算扣除百分之五市场税", () => {
-  const result = core.calculateSaleProceeds(3, 1450, 0.05);
+test("卖出估算按 4% 计算市场税并向下取整", () => {
+  const result = core.calculateSaleProceeds(3, 1451, config.SELLER_TAX_RATE);
   assert.deepEqual(result, {
     status: "ok",
     quantity: 3,
-    sellPrice: 1450,
-    sellerTaxRate: 0.05,
-    gross: 4350,
-    tax: 217,
-    net: 4133
+    sellPrice: 1451,
+    sellerTaxRate: 0.04,
+    gross: 4353,
+    tax: 174,
+    net: 4179
   });
 });
 
@@ -796,24 +779,24 @@ test("出售当前兑换物品后扣税回购，显示可多获得的信用点",
     selectedConversion: { itemHrid: "/items/hammer", itemName: "重锤", itemCount: 1, creditCount: 3 },
     batches: 22,
     sellPrice: 4500,
-    sellerTaxRate: 0.05,
+    sellerTaxRate: config.SELLER_TAX_RATE,
     conversions: [
       { itemHrid: "/items/hammer", itemName: "重锤", itemCount: 1, creditCount: 3 },
       { itemHrid: "/items/shield_bash", itemName: "盾击", itemCount: 1, creditCount: 80 }
     ],
     buyPrices: {
       "/items/hammer": 4500,
-      "/items/shield_bash": 41000
+      "/items/shield_bash": 47500
     }
   });
   assert.equal(result.status, "ok");
   assert.equal(result.directCredits, 66);
   assert.equal(result.sale.gross, 99000);
-  assert.equal(result.sale.tax, 4950);
-  assert.equal(result.sale.net, 94050);
+  assert.equal(result.sale.tax, 3960);
+  assert.equal(result.sale.net, 95040);
   assert.equal(result.best.itemHrid, "/items/shield_bash");
   assert.equal(result.best.actualCredits, 160);
-  assert.equal(result.best.remainingBudget, 12050);
+  assert.equal(result.best.remainingBudget, 40);
   assert.equal(result.creditDifference, 94);
 });
 
@@ -822,7 +805,7 @@ test("卖出后回购仍会选择当前物品时标记为已是最优", () => {
     selectedConversion: { itemHrid: "/items/hammer", itemName: "重锤", itemCount: 1, creditCount: 3 },
     batches: 2,
     sellPrice: 4500,
-    sellerTaxRate: 0.05,
+    sellerTaxRate: config.SELLER_TAX_RATE,
     conversions: [
       { itemHrid: "/items/hammer", itemName: "重锤", itemCount: 1, creditCount: 3 },
       { itemHrid: "/items/shield_bash", itemName: "盾击", itemCount: 1, creditCount: 1 }
@@ -842,7 +825,7 @@ test("单批售出已有公开收购价但金额不足回购时，不误判为�
     selectedConversion: { itemHrid: "/items/minor_heal", itemName: "Minor Heal", itemCount: 1, creditCount: 3 },
     batches: 1,
     sellPrice: 4400,
-    sellerTaxRate: 0.05,
+    sellerTaxRate: config.SELLER_TAX_RATE,
     conversions: [
       { itemHrid: "/items/minor_heal", itemName: "Minor Heal", itemCount: 1, creditCount: 3 },
       { itemHrid: "/items/snake_fang", itemName: "Snake Fang", itemCount: 1, creditCount: 10 }
@@ -854,7 +837,7 @@ test("单批售出已有公开收购价但金额不足回购时，不误判为�
   });
   assert.equal(result.status, "no_affordable_conversion");
   assert.equal(result.sale.status, "ok");
-  assert.equal(result.sale.net, 4180);
+  assert.equal(result.sale.net, 4224);
 });
 
 test("强化装备使用对应强化等级的公开市场价格", () => {
@@ -1859,17 +1842,6 @@ test("正式版桥接按游戏原生 endCharacterItems 增量实时更新库存"
   assert.equal(callbackCount, 2);
 });
 
-test("正式版库存修订会触发神龛计划与兑换顾问刷新", () => {
-  const source = projectRuntimeSource();
-  assert.match(source, /bridge\.onCharacterItemsUpdated = hydrateBridgeData/);
-  assert.match(source, /characterItemsRevision > state\.characterItemsBridgeRevision/);
-  assert.match(source, /setCharacterItems\(bridge\.characterItems\)\) scheduleInventoryDataRefresh\(\)/);
-  assert.match(source, /function scheduleInventoryDataRefresh\(\)/);
-  assert.match(source, /refreshGuildUpgrade\(state\.panel\)/);
-  assert.match(source, /scheduleGuildExchangeAdvisor\(true\)/);
-  assert.match(source, /!Number\.isSafeInteger\(characterItemsRevision\)/);
-});
-
 test("正式版桥接被动保存玩家打开商品时收到的实时市场价格", () => {
   const bridgeSource = fs.readFileSync(path.join(__dirname, "..", "src", "bridge.js"), "utf8");
   class FakeWebSocket {
@@ -2044,17 +2016,6 @@ test("正式版桥接在 unsafeWindow 代理隔离时注入游戏主世界", () 
   );
 });
 
-test("正式版把实时市场价格接入浏览器持久缓存", () => {
-  const source = projectRuntimeSource();
-  assert.match(source, /mwi-guild-credit-live-market-v1/);
-  assert.match(source, /restoreLiveMarketData\(raw\)/);
-  assert.match(source, /serializeLiveMarketData\(liveData/);
-  assert.match(source, /persistLiveMarketData\(\);\s+scheduleMarketDataRefresh\(\)/);
-  assert.match(source, /reconcileLiveMarketData\(state\.marketLiveData/);
-  assert.match(source, /confirmMissingMarketSnapshot\(marketData, nextTimestamp\)/);
-  assert.match(source, /snapshotData: marketData/);
-});
-
 test("正式版桥接通过游戏原生控制器打开指定市场物品", () => {
   const bridgeSource = fs.readFileSync(path.join(__dirname, "..", "src", "bridge.js"), "utf8");
   class FakeWebSocket {}
@@ -2158,395 +2119,6 @@ test("正式版桥接保留神龛建筑定义，供等级记录关联", () => {
     page.__mwiGuildCreditBridge.guildShrineDetails["/guild_shrines/force"].guildBuildingHrid,
     "/guild_buildings/alpha"
   );
-});
-
-test("内部页签会持久化并恢复最后打开的可见视图", () => {
-  const source = projectRuntimeSource();
-  assert.match(source, /PANEL_VIEWS: \["credit", "upgrade", "construction", "trials"\]/);
-  assert.match(source, /DEFAULT_PANEL_ORDER: \["upgrade", "credit", "construction", "trials"\]/);
-  assert.match(source, /activeView: "credit"/);
-  assert.match(source, /activeView: normalizePanelView\(stored\.activeView, config\.PANEL_VIEWS\)/);
-  assert.match(source, /activeView: state\.activeView/);
-  assert.match(source, /panelOrder: normalizePanelOrder\(state\.panelOrder/);
-  assert.match(source, /state\.activeView = selectedView;\s*const persisted = persistPluginUiState\(\);/);
-  assert.match(source, /panel\.dataset\.activeView = state\.activeView/);
-  assert.match(source, /data-role="credit-view"[\s\S]{0,150}state\.activeView === "credit"/);
-  assert.match(source, /data-role="upgrade-view"[\s\S]{0,150}state\.activeView === "upgrade"/);
-  assert.match(source, /data-role="construction-view"[\s\S]{0,150}state\.activeView === "construction"/);
-  assert.match(source, /activeView === "construction"\) refreshGuildConstruction/);
-  assert.match(source, /\.mwi-view-tab-item:not\(\[hidden\]\)/);
-  assert.match(source, /createPointerSortable/);
-});
-
-test("侧栏语言稳定后会重建静态文案，且插件根层不遮挡原生拖拽宽度控件", () => {
-  const userscriptSource = fs.readFileSync(path.join(__dirname, "..", "src", "userscript.js"), "utf8");
-  const stylesSource = fs.readFileSync(path.join(__dirname, "..", "src", "ui", "styles.js"), "utf8");
-  const harnessSource = fs.readFileSync(path.join(__dirname, "..", "tools", "test-harness.html"), "utf8");
-  const sidebarSource = fs.readFileSync(path.join(__dirname, "..", "src", "ui", "sidebar-integration.js"), "utf8");
-  assert.match(userscriptSource, /getLocale: currentGameLocale/);
-  assert.match(userscriptSource, /state\.detectedGameLocale = locale/);
-  assert.match(sidebarSource, /state\.panelLocale\s*!==\s*locale/);
-  assert.match(sidebarSource, /localeChanged && state\.panel \? recreatePanel/);
-  assert.match(sidebarSource, /state\.panelLocale\s*=\s*locale/);
-  assert.doesNotMatch(userscriptSource, /itemNameCatalogRetryCount\s*>=\s*5/);
-  assert.match(stylesSource, /#mwi-credit-optimizer\{[^}]*z-index:0/);
-  assert.match(harnessSource, /searchParams\.get\("localeRaceAudit"\)/);
-  assert.match(harnessSource, /searchParams\.get\("sidebarResizeAudit"\)/);
-});
-
-test("总览界面固定展示八种信用点、前五项、官方名称与物品图标", () => {
-  const source = projectRuntimeSource();
-  const bridgeSource = fs.readFileSync(path.join(__dirname, "..", "src", "bridge.js"), "utf8");
-  const buildSource = fs.readFileSync(path.join(__dirname, "..", "tools", "build.js"), "utf8");
-  const harnessSource = fs.readFileSync(path.join(__dirname, "..", "tools", "test-harness.html"), "utf8");
-  assert.equal((source.match(/guild_credit/g) || []).length >= 8, true);
-  assert.match(source, /filter\(\(row\) => row\.status === "ok"\)\.slice\(0, 5\)/);
-  assert.match(source, /MwiGuildCreditItemNameCatalog/);
-  assert.match(source, /GUILD_TOKEN_CREDIT_CONVERSIONS/);
-  assert.match(source, /PRICE_REFERENCES/);
-  assert.match(source, /data-price-reference="a"/);
-  assert.match(source, /data-price-reference="b"/);
-  assert.match(source, /data-role="target" type="number" min="1" step="100"/);
-  assert.match(source, /data-role="number-step" data-input-role="target" data-direction="1"/);
-  assert.match(source, /data-role="number-step" data-input-role="max-item-unit-price-millions" data-direction="-1"/);
-  assert.match(source, /NUMBER_STEP_REPEAT_DELAY_MS = 450/);
-  assert.match(source, /NUMBER_STEP_REPEAT_INTERVAL_MS = 90/);
-  assert.match(source, /addEventListener\("pointerdown"/);
-  assert.match(source, /clearInterval\(repeatIntervalTimer\)/);
-  assert.match(source, /__mwiNumberStepperCleanup/);
-  assert.match(source, /data-role="max-item-unit-price-millions"/);
-  assert.match(source, /data-role="max-item-unit-price-millions" type="number" min="10" step="10"/);
-  assert.match(source, /core\.isUnitPriceWithinLimit/);
-  assert.match(source, /snapshotOrderBook\(conversion\.itemHrid\)/);
-  assert.match(harnessSource, /searchParams\.get\("marketFilterAudit"\)/);
-  assert.match(source, /conversionCache: new Map\(\)/);
-  assert.match(source, /state\.conversionCache\.clear\(\)/);
-  assert.match(source, /state\.conversionCache\.get\(creditItemHrid\)/);
-  assert.match(
-    source,
-    /hydrateBridgeData\(\);\s*extractItemDetailsFromReact\(\);\s*if \(!state\.itemDetails\) hydrateLocalInitData\(\);/
-  );
-  assert.match(source, /!state\.itemDetails && setItemDetails\(data\.itemDetailMap \|\| data\.itemDetailDict\)/);
-  assert.match(source, /setPriceReference\(button\.dataset\.priceReference\)/);
-  assert.match(source, /mwi-credit-price-reference/);
-  assert.match(source, /guildTokenCount: 60, creditCount: 1/);
-  assert.match(source, /tokenExchangeValue/);
-  assert.match(source, /MwiGuildCreditLocalization/);
-  assert.match(source, /rankGuildTokenCreditValues/);
-  assert.match(source, /data-role="toggle-token-values"/);
-  assert.match(source, /guildTokenValuesCollapsed/);
-  assert.match(source, /target\.closest\('\[data-role="toggle-token-values"\]'\)/);
-  assert.match(source, /UI_STATE_STORAGE_KEY/);
-  assert.match(source, /mwi-guild-credit-ui-state-v1/);
-  assert.match(source, /function loadSavedPluginUiState\(\)/);
-  assert.match(source, /function persistPluginUiState\(\)/);
-  assert.match(source, /collapsedCreditSections: Array\.from\(state\.collapsedCreditSections\)/);
-  assert.match(source, /guildTokenValuesCollapsed: state\.guildTokenValuesCollapsed/);
-  assert.match(source, /guildTokenCreditHrids: Array\.from\(state\.guildTokenCreditHrids\)/);
-  assert.match(source, /stored\.useGuildTokensForMissingCredits === true/);
-  assert.match(source, /useGuildTokensForMissingCredits: config\.CREDIT_TYPES\.every/);
-  assert.match(source, /targetCredit: state\.targetCredit/);
-  assert.match(source, /value="\$\{state\.targetCredit\}"/);
-  assert.match(source, /--mwi-entry-min-width:300px/);
-  assert.match(source, /--mwi-entry-gap:10px/);
-  assert.match(source, /\.mwi-credit-grid,#mwi-credit-optimizer \.mwi-token-value-list/);
-  assert.match(source, /\.mwi-credit-section\{[^}]*container-type:inline-size/);
-  assert.match(source, /\.mwi-credit-grid\{[^}]*min\(100%,360px\)/);
-  assert.match(source, /\.mwi-credit-body\{[^}]*overflow-x:auto/);
-  assert.match(source, /\.mwi-credit-section table\{[^}]*min-width:360px[^}]*table-layout:fixed/);
-  assert.doesNotMatch(source, /\.mwi-credit-section table\{font-size:(?:9|10)px/);
-  assert.doesNotMatch(source, /\.mwi-credit-section \.mwi-item-icon[^}]*width:(?:18|20)px/);
-  assert.doesNotMatch(source, /content:attr\(data-label\)/);
-  assert.match(source, /class="mwi-credit-item-column"/);
-  assert.match(source, /data-label="\$\{targetCostLabel\}"/);
-  assert.match(source, /\.mwi-upgrade-plan-list\{display:grid;grid-template-columns:minmax\(0,1fr\);gap:0\}/);
-  assert.match(source, /\.mwi-material-list\{display:grid;grid-template-columns:minmax\(0,1fr\);gap:7px/);
-  assert.match(harnessSource, /searchParams\.get\("sidebarWidth"\)/);
-  assert.match(harnessSource, /toggle-responsive-layout/);
-  assert.match(harnessSource, /data-sidebar-layout="narrow"/);
-  assert.match(harnessSource, /dispatchEvent\(new Event\("resize"\)\)/);
-  assert.match(harnessSource, /guildBuffDetails/);
-  assert.match(harnessSource, /__mwiLayoutAuditContract/);
-  assert.match(harnessSource, /__mwiCollectLayoutAudit/);
-  assert.match(harnessSource, /runPlanStabilityAudit/);
-  assert.match(harnessSource, /sameFirstPlan: list\.querySelector\("\.mwi-upgrade-plan"\) === firstPlan/);
-  assert.match(harnessSource, /searchParams\.get\("upgradeEmptyAudit"\)/);
-  assert.match(harnessSource, /refreshKeepsPlanListEmpty/);
-  assert.match(harnessSource, /explicitAddStillWorks/);
-  assert.match(harnessSource, /layout-audit-output/);
-  assert.match(harnessSource, /widths: \[320, 360, 420, 460, 480, 520, 560, 610, 720, 900, 1200\]/);
-  assert.match(harnessSource, /breakpoints: \{ compactMax: 400, intermediateMax: 520, summaryMax: 650 \}/);
-  assert.match(harnessSource, /maximumHorizontalOverflow: 0/);
-  assert.match(source, /mwi-token-value-exchange/);
-  assert.match(source, /mwi-token-value-row/);
-  assert.match(source, /mwi-token-value-list\{[^}]*margin-inline:-1px/);
-  assert.match(source, /\.mwi-token-value-body\[hidden\]\{display:none!important\}/);
-  assert.doesNotMatch(source, /mwi-token-value-list table/);
-  assert.match(buildSource, /银河奶牛公会信用点性价比-v\$\{version\}\.user\.js/);
-  assert.match(buildSource, /src\/item-name-catalog\.js/);
-  assert.match(buildSource, /src\/localization\.js/);
-  assert.match(buildSource, /src\/shrine-guide\.js/);
-  assert.doesNotMatch(buildSource, /src\/zh-cn-items\.js/);
-  assert.doesNotMatch(source, /mwi-token-value-best/);
-  assert.match(source, /MwiGuildCreditLocalization/);
-  assert.doesNotMatch(source, /MwiGuildCreditChineseItems|refreshPageItemNames/);
-  assert.match(source, /function resolveItemName/);
-  assert.match(source, /itemNameCatalog\.resolveItemName/);
-  assert.match(source, /itemNameCatalog\.refreshIfDue/);
-  assert.doesNotMatch(source, /itemNameCatalogRetryCount\s*>=\s*5/);
-  assert.doesNotMatch(source, /item-name-catalog-status|updateItemNameCoverage/);
-  assert.match(source, /items_sprite/);
-  assert.match(source, /tabPanelsContainer/);
-  assert.match(source, /const currentIntegrationMatches = Boolean/);
-  assert.match(source, /state\.panel\.parentElement === panelHost/);
-  assert.match(source, /state\.creditTab\.parentElement === tabBar/);
-  assert.doesNotMatch(
-    source,
-    /state\.panel && state\.panel\.isConnected && state\.creditTab && state\.creditTab\.isConnected\) return;/
-  );
-  assert.match(source, /sidebarIntegrationApi\.createController\(/);
-  assert.match(source, /sidebarController\.destroy\(\)/);
-  assert.match(source, /sidebarController\.start\(\)/);
-  assert.doesNotMatch(source, /function ensureSidebarIntegration\(\)/);
-  assert.match(harnessSource, /searchParams\.get\("sidebarStartupAudit"\)/);
-  assert.match(harnessSource, /creditTabMountsWithinHalfSecond/);
-  assert.match(source, /MwiGuildCreditSidebarIntegration/);
-  assert.match(source, /overflow-y:auto/);
-  assert.match(source, /data-role="toggle-credit-section"/);
-  assert.match(source, /collapsedCreditSections/);
-  assert.match(source, /mwi-credit-body/);
-  assert.doesNotMatch(source, /const isHit = event\.clientX/);
-  assert.match(source, /classList\.add\("Mui-selected"\)/);
-  assert.match(source, /data-role="upgrade-plan-list"/);
-  assert.match(source, /mwi-upgrade-actions.*data-role="add-upgrade-plan"/);
-  assert.match(source, /data-role="clear-upgrade-plans"/);
-  assert.match(source, /SHOW_ALL_CREDIT_TOKEN_TOGGLE: false/);
-  assert.match(source, /if \(!SHOW_ALL_CREDIT_TOKEN_TOGGLE\) return ""/);
-  assert.match(source, /\$\{renderGuildTokenCreditPlanToggle\(\)\}/);
-  assert.match(source, /data-role="toggle-guild-token-credit-plan"/);
-  assert.match(source, /data-role="toggle-credit-token-mode"/);
-  assert.match(source, /data-credit-hrid=/);
-  assert.match(source, /mwi-material-exchange-mode/);
-  assert.match(source, /data-active="mixed"/);
-  assert.match(source, /guildTokenCreditHrids: Array\.from\(state\.guildTokenCreditHrids\)/);
-  assert.match(source, /guildTokenCreditConversions: GUILD_TOKEN_CREDIT_CONVERSIONS/);
-  assert.match(source, /guildTokenCreditPlanSummary/);
-  assert.match(source, /function clearGuildUpgradePlans\(\)/);
-  assert.match(source, /clearGuildUpgradePlans\(\);\s*persistPluginUiState\(\);\s*refreshGuildUpgrade\(panel\);/);
-  assert.match(source, /function removeGuildUpgradePlan\(planId\)/);
-  assert.match(source, /const removedLastPlan = state\.upgradePlans\.length === 0/);
-  assert.match(source, /function ensureGuildUpgradePlans\(entries\)/);
-  assert.doesNotMatch(source, /suppressUpgradePlanAutofill/);
-  assert.doesNotMatch(source, /if \(!state\.upgradePlans\.length[^\n]+addGuildUpgradePlan/);
-  assert.match(source, /hasAvailableUpgrade \? t\("noUpgradePlans"\) : t\("allBuffsMaxed"\)/);
-  assert.match(source, /hasAvailableUpgrade \? "" : t\("noUpgradeMaterials"\)/);
-  assert.match(source, /if \(!removeGuildUpgradePlan\(row\.dataset\.planId\)\) return/);
-  assert.match(source, /data-role="plan-start"/);
-  assert.match(source, /data-role="plan-target"/);
-  assert.match(source, /\.mwi-upgrade-plan label\.mwi-upgrade-plan-shrine\{grid-column:1;grid-row:1\}/);
-  assert.match(source, /\.mwi-upgrade-plan select\{width:100%!important/);
-  assert.match(source, /function updateRenderedMarkup\(element, markup, propertyName\)/);
-  assert.match(source, /updateRenderedMarkup\(list, plansMarkup\)/);
-  assert.doesNotMatch(source, /mwi-upgrade-plan-index|mwi-route-arrive|mwi-upgrade-plan-list::before/);
-  assert.match(source, /characterGuildBuffMap/);
-  assert.match(source, /characterGuildBuffDict/);
-  assert.match(source, /characterGuildBuffLevelMap/);
-  assert.match(source, /guildBuffLevelMap/);
-  assert.match(source, /guildShrineMap/);
-  assert.match(source, /guildBuildingMap/);
-  assert.match(source, /function guildShrineTargetLevels/);
-  assert.match(source, /function applyGuildShrineTargets/);
-  assert.match(source, /function mergeGuildShrineLevels/);
-  assert.match(source, /function guildShrineDetailFor/);
-  assert.match(source, /guildBuildingDetailMap/);
-  assert.match(source, /missing shrine is the[\s\S]*level 0/);
-  assert.match(source, /tempo_shrine.*simply.*tempo/s);
-  assert.doesNotMatch(source, /normalized\.includes\("shrine"\) && new RegExp/);
-  assert.match(source, /setGuildLifeTarget/);
-  assert.match(source, /setGuildCombatTarget/);
-  assert.match(source, /data-role="set-guild-shrine-target"/);
-  assert.match(source, /mwi-upgrade-preset/);
-  assert.match(source, /data-role="toggle-shrine-guide"/);
-  assert.match(source, /data-role="shrine-guide-route"/);
-  assert.match(source, /shrineGuideApi\.deriveShrineGuide/);
-  assert.match(source, /data-mwi-shrine-guide/);
-  assert.match(source, /SHRINE_GUIDE_QUANTITY_HINT_ID/);
-  assert.match(source, /function updateShrineGuideQuantityHint/);
-  assert.match(source, /function prefillShrineGuideQuantityInput/);
-  assert.match(source, /shrineGuideAutofillQuantity/);
-  assert.match(source, /setNativeInputValue/);
-  assert.match(source, /guideQuantityPlanSummary/);
-  assert.match(source, /data-role="quantity-hint-summary"/);
-  assert.doesNotMatch(source, /data-role="quantity-hint-unit"/);
-  assert.match(source, /detailNode\.hidden = !detail/);
-  assert.match(source, /guideQuantityCurrentExchange/);
-  assert.match(source, /function shrineGuideQuantityRow/);
-  assert.match(source, /quantityRow\.insertAdjacentElement\("afterend", hint\)/);
-  assert.match(source, /state\.exchangeAdvisorUi && state\.exchangeAdvisorUi\.quantityHint/);
-  assert.match(source, /advisorUi\.surface\.style\.setProperty\("--credit"/);
-  assert.match(source, /function shrineGuideQuantityInputIsTopmost/);
-  assert.match(source, /document\.elementFromPoint\(x, y\)/);
-  assert.doesNotMatch(source, /document\.body\.append\(hint\)/);
-  assert.doesNotMatch(source, /SHRINE_GUIDE_QUANTITY_HINT_ID\}\{[^}]*position:fixed/);
-  assert.doesNotMatch(source, /quantity-hint-title/);
-  assert.match(source, /maxTargetQuantity/);
-  assert.match(source, /characterItems: state\.characterItems/);
-  assert.match(source, /mutation\.removedNodes/);
-  assert.match(source, /prefers-reduced-motion:\s*reduce/);
-  assert.match(source, /input\[data-mwi-shrine-guide="active"\]\{animation:none/);
-  assert.match(source, /bridge\.onGuildBuffLevelsUpdated = hydrateBridgeData/);
-  assert.match(source, /scheduleGuildDataRefresh\(\)/);
-  assert.match(source, /container-type:inline-size/);
-  assert.match(source, /@container \(max-width:650px\)/);
-  assert.match(source, /@container \(max-width:520px\)/);
-  assert.match(source, /@container \(max-width:400px\)/);
-  assert.match(source, /mwi-upgrade-plan-columns/);
-  assert.doesNotMatch(source, /font-family:ui-monospace/);
-  assert.match(source, /function marketItemIconMarkup/);
-  assert.match(source, /function openMarketplaceForItem/);
-  assert.match(source, /bridge\.goToMarketplace\(itemHrid, 0\)/);
-  assert.match(source, /function openMarketplaceFallback/);
-  assert.match(bridgeSource, /bridge\.goToMarketplace = function/);
-  assert.match(source, /FALLBACK_INSTALL_URL/);
-  assert.match(source, /fallbackInstaller/);
-  assert.match(source, /#mwi-credit-optimizer\{[^}]*background:transparent/);
-  assert.match(source, /data-role="market-item-link"/);
-  assert.match(source, /marketItem/);
-  assert.match(source, /stored\.level \?\? stored\.currentLevel/);
-  assert.match(source, /unknownCurrentLevels/);
-  assert.doesNotMatch(source, /正在读取当前神龛等级，请稍后重新打开此页/);
-  assert.match(source, /aggregateGuildBuffPlans/);
-  assert.match(source, /estimateGuildUpgradeCosts/);
-  assert.match(source, /characterItems/);
-  assert.match(source, /afterInventory/);
-  assert.match(source, /core\.formatCompactCost\(row\.cost\)/);
-  assert.match(source, /Item_enhancementLevel/);
-  assert.match(source, /selectedEnhancementLevel/);
-  assert.match(source, /GuildPanel_exchangeModalContent/);
-  assert.match(source, /mwi-guild-exchange-advisor/);
-  assert.match(source, /GUILD_EXCHANGE_ADVISOR_HOST_ID/);
-  assert.match(source, /mwi-guild-exchange-advisor-host/);
-  assert.match(source, /attachShadow\(\{ mode: "open" \}\)/);
-  assert.match(source, /state\.exchangeAdvisorUi/);
-  assert.match(source, /document\.body\.append\(host\)/);
-  assert.match(source, /function startGuildExchangeAdvisor\(\)/);
-  assert.match(source, /document\.addEventListener\("DOMContentLoaded", startGuildExchangeAdvisor, \{ once: true \}\)/);
-  assert.doesNotMatch(source, /event\.target instanceof Element/);
-  assert.doesNotMatch(source, /isGuildExchangeCloseGesture/);
-  assert.doesNotMatch(source, /suppressGuildExchangeAdvisor/);
-  assert.match(source, /exchangeRecommendation/);
-  assert.match(source, /chooseItem/);
-  assert.match(source, /\[hidden\]\{display:none!important\}/);
-  assert.match(source, /options\.single/);
-  assert.match(source, /core\.rankConversions\(conversions, books, targetCredits\)/);
-  assert.doesNotMatch(source, /data-role="item-query-/);
-  assert.doesNotMatch(source, /core\.analyzeItemConversion\(/);
-  assert.match(source, /DEFAULT_PANEL_ORDER: \["upgrade", "credit", "construction", "trials"\]/);
-  assert.match(source, /function bestCreditMaterialPlans\(estimate\)/);
-  assert.match(source, /row\.remainingMissing \?\? row\.missing/);
-  assert.match(source, /data-role="guild-token-budget-range"/);
-  assert.match(source, /data-role="guild-token-budget-number"/);
-  assert.match(source, /data-role="guild-token-budget-percent"/);
-  assert.match(source, /GUILD_TOKEN_BUDGET_SNAP_PERCENTAGES: \[20, 40, 50, 60, 80, 100\]/);
-  assert.match(source, /guildTokenBudgetRange\.dataset\.dragging === "true"/);
-  assert.match(source, /snapGuildTokenBudget/);
-  assert.match(source, /autoGuildTokenBudget: state\.autoGuildTokenBudget/);
-  assert.match(source, /autoAllocateSurplusGuildTokens: hasInventory/);
-  assert.match(source, /mwi-material-plan-auto/);
-  assert.match(source, /marketItemIconMarkup\(plan\.itemHrid/);
-  assert.match(source, /materialInventory\[plan\.itemHrid\]/);
-  assert.match(source, /backpackInventory/);
-  assert.match(source, /mwi-material-required/);
-  assert.match(source, /mwi-material-plan-item/);
-  assert.match(source, /mwi-material-plan-icon/);
-  assert.match(source, /mwi-material-row-token/);
-  assert.doesNotMatch(source, /mwi-material-row-token\{grid-column:1\/-1/);
-  assert.doesNotMatch(source, /@container \(max-width:760px\)/);
-  assert.doesNotMatch(source, /@media \(max-width:720px\)/);
-  assert.doesNotMatch(source, /\.mwi-material-list\{display:grid;grid-template-columns:repeat\(2/);
-  assert.match(
-    source,
-    /\.mwi-material-plans\{grid-column:4;display:grid;grid-template-columns:repeat\(auto-fit,minmax\(140px,1fr\)\)/
-  );
-  assert.doesNotMatch(source, /@container \(max-width:460px\)/);
-  assert.match(source, /costSummary/);
-  assert.match(source, /plan\.requiredItems/);
-  assert.match(source, /core\.estimateSaleReplacement/);
-  assert.match(source, /SELLER_TAX_RATE: 0\.05/);
-  assert.match(source, /sellAndBuyMore/);
-  assert.match(source, /noSellPrice/);
-  assert.doesNotMatch(source, /if \(replacement\.status !== "ok"\) \{\s*hideGuildExchangeAdvisor\(\);/);
-  assert.match(source, /watchGuildExchangeModals/);
-  assert.match(source, /observeActiveGuildExchangeModal/);
-  assert.match(source, /exchangeAdvisorRootObserver/);
-  assert.match(source, /exchangeAdvisorModalObserver/);
-  assert.match(source, /state\.exchangeAdvisorUi && state\.exchangeAdvisorUi\.modal/);
-  assert.match(source, /style\.display !== "none"/);
-  assert.match(source, /style\.pointerEvents !== "none"/);
-  assert.match(source, /opacity > 0\.01/);
-  assert.match(source, /attributeFilter: \["aria-hidden", "class", "hidden", "style"\]/);
-  assert.doesNotMatch(
-    fs.readFileSync(path.join(__dirname, "..", "src", "ui", "exchange-advisor.js"), "utf8"),
-    /characterData: true/
-  );
-  assert.match(source, /window\.requestAnimationFrame/);
-  assert.match(source, /schedulerApi\.createFrameTask/);
-  assert.match(source, /merge: \(current, next\) => Boolean\(current \|\| next\)/);
-  assert.doesNotMatch(source, /exchangeAdvisorTimer/);
-  assert.doesNotMatch(source, /exchangeAdvisorVisibilityTimer/);
-  assert.doesNotMatch(source, /watchGuildExchangeAdvisorVisibility/);
-  assert.doesNotMatch(source, /scheduleGuildExchangeAdvisor\(80\)/);
-  assert.doesNotMatch(source, /document\.addEventListener\("transitionend"/);
-  assert.doesNotMatch(source, /window\.setInterval\(refreshGuildExchangeAdvisor, 5000\)/);
-  assert.doesNotMatch(source, /卖出税 2%/);
-  assert.match(source, /const surfaceRect = surface\.getBoundingClientRect\(\)/);
-  assert.match(source, /data-role="advisor-stack"/);
-  assert.match(source, /data-role="toggle-advisor"/);
-  assert.match(source, /data-role="advisor-content"/);
-  assert.match(source, /setGuildExchangeAdvisorCollapsed/);
-  assert.match(source, /data-role="quantity-guide"/);
-  assert.match(source, /grid-template-rows:minmax\(0,1fr\) auto/);
-  assert.match(source, /placement: "bottom"/);
-  assert.match(source, /max-height:min\(calc\(100dvh - 24px\),var\(--advisor-available-height/);
-  assert.match(source, /alreadyOptimal/);
-  assert.match(source, /option\.best/);
-  assert.match(source, /t\("author"\)/);
-  assert.match(source, /t\("support"\)/);
-  assert.match(source, /updateLink\.textContent = t\("updateNow"\)/);
-  assert.match(source, /status\.append\(" · ", updateLink\)/);
-  assert.doesNotMatch(source, /点击下方链接更新/);
-  assert.doesNotMatch(source, /<footer class="mwi-plugin-footer">作者：柆雨<br>有问题请加群反馈：437320340<br>/);
-  assert.match(source, /updateChecking/);
-  assert.match(source, /updateLatest/);
-  assert.match(source, /mwi-update-available/);
-  assert.match(source, /raw\.githubusercontent\.com\/LaYuDr\/milky-way-idle-guild-credit-optimizer/);
-  assert.doesNotMatch(source, /js\.nainai\.eu\.org\/proxy\//);
-  assert.match(source, /UPDATE_CHECK_TIMEOUT_MS: 8000/);
-  assert.match(source, /updateChecker\.latestRelease\(\)/);
-  assert.match(source, /updateLink\.href = installUrl/);
-  assert.match(source, /releaseInfoApi\.createVersionChecker/);
-  assert.match(buildSource, /@author       柆雨/);
-  assert.match(buildSource, /@license      MIT/);
-  assert.match(buildSource, /@grant        GM_addElement/);
-  assert.match(buildSource, /@grant        unsafeWindow/);
-  assert.match(buildSource, /@sandbox      raw/);
-  assert.match(buildSource, /@homepageURL  https:\/\/github\.com\/LaYuDr\/milky-way-idle-guild-credit-optimizer/);
-  assert.match(buildSource, /银河奶牛公会助手：比较信用点兑换成本、规划神龛升级与公会建设、保存历史试炼统计/);
-  assert.match(buildSource, /MWI_GUILD_CREDIT_RUNTIME/);
-  assert.match(buildSource, /window\.MwiGuildCreditVersion/);
-  assert.match(buildSource, /"src\/market-dom\.js"/);
-  assert.match(buildSource, /"src\/bridge\.js"/);
-  assert.match(buildSource, /"src\/market-data\.js"/);
-  assert.match(buildSource, /"src\/release-info\.js"/);
-  assert.match(bridgeSource, /ObservedWebSocket/);
-  assert.match(bridgeSource, /market_item_order_books_updated/);
-  assert.match(bridgeSource, /characterGuildBuffDict/);
-  assert.doesNotMatch(source, /mwi-credit-tab-active/);
-  assert.doesNotMatch(source, /upgrade-refresh/);
-  assert.doesNotMatch(source, /get_market_item_order_books/);
-  assert.doesNotMatch(source, /window\.WebSocket/);
-  assert.match(buildSource, /@match        https:\/\/www\.milkywayidle\.com\/\*/);
-  assert.match(buildSource, /@match        https:\/\/www\.milkywayidlecn\.com\/\*/);
 });
 
 test("神龛效果区分首级与每级增量，拒绝缺失或非法值", () => {

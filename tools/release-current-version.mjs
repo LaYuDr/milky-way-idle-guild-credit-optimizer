@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { writePackageVersion } from "./package-version.mjs";
+import harnessBuild from "./harness-build.js";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(SCRIPT_PATH), "..");
@@ -26,6 +28,11 @@ const FIXED_RELEASE_PATHS = new Set([
   "README.md",
   "docs/ARCHITECTURE.md",
   "docs/DEVELOPMENT.md",
+  "docs/TESTING.md",
+  "docs/BROWSER_CHECKS.md",
+  "docs/PLANNING_CHECKS.md",
+  "docs/TRIAL_CHECKS.md",
+  "docs/INTEGRATION_CHECKS.md",
   "docs/GUILD_POINT_FORECAST.md",
   "docs/NEW_PLUGIN_PROJECT_HANDOFF.md",
   "docs/RELEASING.md",
@@ -43,9 +50,16 @@ const FIXED_RELEASE_PATHS = new Set([
   "releases/manifest.json",
   "tools/verify-repository.mjs",
   "tools/check.mjs",
+  "tools/package-version.mjs",
+  "tools/test-browser.mjs",
+  "tools/browser-options.mjs",
+  "tools/harness-build.js",
+  "tools/runtime-sources.js",
+  "tools/test-harness.html",
+  ...harnessBuild.harnessFiles(ROOT),
   "tools/browser-audit.mjs",
+  "tools/browser-runtime-contracts.mjs",
   "tools/browser-usage.mjs",
-  "tools/browser-labyrinth-prefill.mjs",
   "tools/usage-build.js",
   "tools/browser-trial-fullscreen.mjs",
   "tools/browser-storage-transfer.mjs",
@@ -185,12 +199,6 @@ function readPackageFromHead() {
   return JSON.parse(git(["show", "HEAD:package.json"], { capture: true }));
 }
 
-function writePackageVersion(version) {
-  const packageJson = readPackageFromDisk();
-  packageJson.version = version;
-  fs.writeFileSync(path.join(ROOT, "package.json"), `${JSON.stringify(packageJson, null, 2)}\n`);
-}
-
 function shanghaiDate() {
   const parts = new Intl.DateTimeFormat("en", {
     timeZone: "Asia/Shanghai",
@@ -303,6 +311,29 @@ function classifyChanges(paths, version, tracked) {
   return { publishable, ignored };
 }
 
+// Only a single, self-contained release commit can be resumed automatically.
+// Recheck it every time: an unpushed commit alone is not evidence of validation.
+export async function recoverRelease(plan, actions) {
+  const { ahead, version, upstreamVersion, paths, dirtyPaths, requestedVersion, dryRun } = plan;
+  if (ahead !== 1) throw new Error("恢复发布只接受一个待推送的发布提交，请先核对提交范围。");
+  if (dirtyPaths.length) throw new Error("恢复发布前工作区必须没有受跟踪改动或新的可发布文件。");
+  if (compareSemver(version, upstreamVersion) <= 0) throw new Error("待恢复版本必须高于上游版本。");
+  if (requestedVersion && requestedVersion !== version) throw new Error("恢复发布不能更换版本号。");
+  if (!paths.includes("package.json") || !paths.includes(releaseArchivePath(version))) {
+    throw new Error("待恢复提交必须包含版本更新和对应的历史归档。");
+  }
+  const unexpected = paths.filter((file) => !isAllowedReleasePath(file, version, true));
+  if (unexpected.length) throw new Error(`待恢复提交包含发布范围外的文件：${unexpected.join(", ")}`);
+  if (dryRun) return "dry-run";
+  await actions.check();
+  await actions.verifyArtifacts();
+  await actions.assertUnchanged();
+  await actions.push();
+  await actions.verifyRemote();
+  await actions.verifyPublished();
+  return "published";
+}
+
 function printList(title, paths) {
   console.log(`\n${title}（${paths.length}）：`);
   if (!paths.length) console.log("  - 无");
@@ -364,15 +395,38 @@ async function main() {
   parseSemver(workingVersion);
 
   if (sync.ahead > 0) {
-    const pending = classifyChanges(changedPaths(), workingVersion, tracked).publishable;
-    if (pending.length) throw new Error("本地已有未推送提交，同时还有新的可发布改动；请先处理现有提交");
-    console.log(`检测到 ${sync.ahead} 个未推送提交，将继续推送当前版本 ${workingVersion}。`);
-    if (options.dryRun) return;
-    git(["push", "origin", EXPECTED_BRANCH]);
-    const head = git(["rev-parse", "HEAD"], { capture: true }).trim();
-    verifyRemoteHead(head);
-    await verifyGreasyFork(workingVersion);
-    console.log(`\n发布完成：v${workingVersion} ${head.slice(0, 7)}`);
+    const recoveryChanges = () =>
+      changedPaths().filter((file) => tracked.has(file) || isAllowedReleasePath(file, workingVersion, false));
+    const upstreamVersion = JSON.parse(git(["show", `${sync.upstream}:package.json`], { capture: true })).version;
+    const paths = splitZeroTerminated(git(["diff", "--name-only", "-z", sync.upstream, sync.head], { capture: true }));
+    const result = await recoverRelease(
+      {
+        ahead: sync.ahead,
+        version: workingVersion,
+        upstreamVersion,
+        paths,
+        dirtyPaths: recoveryChanges(),
+        requestedVersion: options.version,
+        dryRun: options.dryRun
+      },
+      {
+        check: () => run("npm", ["run", "check:ci"], { env: { MWI_ARCHIVE_RELEASE: "0" } }),
+        verifyArtifacts: () => verifyBuild(workingVersion),
+        assertUnchanged: () => {
+          if (git(["rev-parse", "HEAD"], { capture: true }).trim() !== sync.head || recoveryChanges().length) {
+            throw new Error("验证期间提交或工作区发生变化，已停止恢复发布。");
+          }
+        },
+        push: () => git(["push", "origin", EXPECTED_BRANCH]),
+        verifyRemote: () => verifyRemoteHead(sync.head),
+        verifyPublished: () => verifyGreasyFork(workingVersion)
+      }
+    );
+    console.log(
+      result === "dry-run"
+        ? `恢复计划：重新检查 v${workingVersion} 的代码和产物后推送。演练未执行检查、修改或联网。`
+        : `\n发布完成：v${workingVersion} ${sync.head.slice(0, 7)}`
+    );
     return;
   }
 
@@ -407,7 +461,7 @@ async function main() {
   }
 
   const historicalBundles = snapshotHistoricalBundles(releaseVersion);
-  if (workingVersion !== releaseVersion) writePackageVersion(releaseVersion);
+  writePackageVersion(ROOT, releaseVersion);
   ensureChangelogEntry(releaseVersion, options.notes);
 
   console.log("\n[1/6] 运行测试并构建");
@@ -416,7 +470,8 @@ async function main() {
   verifyBuild(releaseVersion);
 
   console.log("\n[2/6] 计算并显式暂存发布文件");
-  const after = classifyChanges(changedPaths(), releaseVersion, trackedPaths());
+  const trackedBeforeStaging = trackedPaths();
+  const after = classifyChanges(changedPaths(), releaseVersion, trackedBeforeStaging);
   if (!after.publishable.length) throw new Error("测试构建完成后没有可提交文件");
   run("git", ["diff", "--check", "--", ...after.publishable]);
   printList("将提交的文件", after.publishable);
@@ -424,7 +479,7 @@ async function main() {
   git(["add", "--", ...after.publishable]);
   const stagedAfter = stagedPaths();
   const unexpected = stagedAfter.filter(
-    (file) => !isAllowedReleasePath(file, releaseVersion, trackedPaths().has(file))
+    (file) => !isAllowedReleasePath(file, releaseVersion, trackedBeforeStaging.has(file))
   );
   if (unexpected.length)
     throw new Error(`暂存区出现白名单外文件：\n${unexpected.map((file) => `  - ${file}`).join("\n")}`);

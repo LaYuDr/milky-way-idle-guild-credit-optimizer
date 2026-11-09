@@ -143,6 +143,36 @@ try {
         }
         win.fixture = { entries, checks: {} };
       });
+      // Check DOM readiness in the first frame, without letting debounce timers catch up.
+      assert.equal(
+        await page.evaluate(async () => {
+          const frame = () =>
+            new Promise((resolve) => {
+              globalThis.requestAnimationFrame(resolve);
+            });
+          for (const entry of globalThis.fixture.entries) {
+            entry.tab.click();
+            await frame();
+            entry.element.hidden = true;
+            await frame();
+            if (!entry.element.checkVisibility()) return false;
+            const host = globalThis.document.getElementById("host");
+            const next = host.cloneNode(false);
+            host.replaceWith(next);
+            for (const child of [...host.children]) if (child !== entry.element) next.append(child);
+            await frame();
+            if (entry.element.parentElement !== next || !entry.element.checkVisibility()) return false;
+            const native = globalThis.document.getElementById("bar").firstElementChild;
+            native.setAttribute("aria-selected", "true");
+            native.classList.add("Mui-selected");
+            await frame();
+            if (entry.element.checkVisibility()) return false;
+          }
+          return true;
+        }),
+        true,
+        "all four assistants recover, remount and close before the next paint"
+      );
       // Every ordered pair crosses both document activation and native click paths.
       for (let from = 0; from < 4; from++)
         for (let to = 0; to < 4; to++) {

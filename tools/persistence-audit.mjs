@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { browserLaunchOptions } from "./browser-options.mjs";
 import { createDevServer } from "./dev-server.js";
 
 // A fresh localhost context per case; no installed browser profile or game access.
@@ -16,7 +17,7 @@ await new Promise((resolve) => {
 });
 let browser;
 try {
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch(browserLaunchOptions());
   const origin = `http://127.0.0.1:${server.address().port}`;
   for (const locale of ["zh", "en"])
     for (const width of [320, 900]) {
@@ -84,6 +85,8 @@ try {
         if (!(await history.evaluate((node) => node.open))) await history.locator(":scope > summary").click();
         await role("view-upgrade").click();
         if (!(await panel.locator("[data-shrine-steps]").count())) await role("add-upgrade-plan").click();
+        const planToggle = role("toggle-plan").first();
+        if ((await planToggle.getAttribute("aria-expanded")) !== "true") await planToggle.click();
         const steps = panel.locator("[data-shrine-steps]").first();
         if (!(await steps.evaluate((node) => node.open))) await steps.locator(":scope > summary").click();
         await role("toggle-settings").click();
@@ -98,7 +101,9 @@ try {
         await open();
         assert.equal(await panel.getAttribute("data-settings-open"), "true");
         assert.ok(await panel.locator(`[data-settings-help-topic="${topic}"]`).evaluate((node) => node.open));
-        await role("settings-close").click();
+        await role("toggle-settings").click();
+        assert.equal(await panel.getAttribute("data-settings-open"), "false");
+        assert.equal(await planToggle.getAttribute("aria-expanded"), "true");
         assert.ok(
           await panel
             .locator("[data-shrine-steps]")
