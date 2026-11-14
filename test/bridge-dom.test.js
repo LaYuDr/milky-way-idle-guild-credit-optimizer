@@ -117,3 +117,22 @@ test("新挂载的公会和市场子树会被读取，同一批行情 DOM 变化
   h.flush();
   assert.equal(h.marketReads(), 2);
 });
+
+test("切换到大量图标或成员的新面板时不枚举无关子树，返回概览仍能读取点数", () => {
+  const h = createHarness();
+  for (const label of ["概览", "成员", "申请", "试炼", "建筑", "商店", "图标"]) {
+    const subtree = h.node(
+      label,
+      Array.from({ length: 2000 }, (_, index) => h.node(`Entry ${index}`))
+    );
+    subtree.parentNode = subtree.parentElement = h.body;
+    h.mutate([{ target: h.body, addedNodes: [subtree] }]);
+    h.flush();
+    assert.equal(subtree.queries, 0, `${label} 不应为寻找公会点数而扫描整份列表`);
+  }
+  const subtree = h.node("", [h.node("Guild Points\nThis Week: ", [h.node("12,345")])]);
+  subtree.parentNode = subtree.parentElement = h.body;
+  h.mutate([{ target: h.body, addedNodes: [subtree] }]);
+  h.flush();
+  assert.equal(h.window.__mwiGuildCreditBridge.guildCurrentWeekPoints, 12345);
+});

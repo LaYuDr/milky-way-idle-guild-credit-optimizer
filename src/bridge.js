@@ -96,6 +96,16 @@
     window.addEventListener("DOMContentLoaded", publishBridgeDiagnostics, { once: true });
   }
 
+  let diagnosticsTimer = null;
+  function scheduleBridgeDiagnostics() {
+    if (diagnosticsTimer !== null) return;
+    if (typeof window.setTimeout !== "function") return publishBridgeDiagnostics();
+    diagnosticsTimer = window.setTimeout(() => {
+      diagnosticsTimer = null;
+      publishBridgeDiagnostics();
+    }, 250);
+  }
+
   function keepMarketData(message, source) {
     if (!marketDataApi || !message || String(message.type || "") !== "market_item_order_books_updated") return;
     const update = marketDataApi.normalizeMarketOrderBooksUpdate(message);
@@ -114,7 +124,7 @@
     diagnostics.lastMarketLevels = update.levels;
     diagnostics.lastMarketReceivedAt = receivedAt;
     diagnostics.lastMarketSource = normalizedSource;
-    publishBridgeDiagnostics();
+    scheduleBridgeDiagnostics();
     if (typeof bridge.onMarketOrderBooksUpdated === "function") {
       try {
         bridge.onMarketOrderBooksUpdated();
@@ -403,7 +413,7 @@
     bridge.characterItemsRevision = Math.min(Number.MAX_SAFE_INTEGER, bridge.characterItemsRevision + 1);
     diagnostics.lastCharacterItemsUpdatedAt = Date.now();
     diagnostics.lastCharacterItemsSource = source;
-    publishBridgeDiagnostics();
+    scheduleBridgeDiagnostics();
     if (typeof bridge.onCharacterItemsUpdated === "function") {
       try {
         bridge.onCharacterItemsUpdated();
@@ -424,7 +434,7 @@
   function publishGuildBuffLevelsUpdate() {
     bridge.guildBuffLevelsRevision = Math.min(Number.MAX_SAFE_INTEGER, bridge.guildBuffLevelsRevision + 1);
     diagnostics.lastGuildBuffLevelsUpdatedAt = Date.now();
-    publishBridgeDiagnostics();
+    scheduleBridgeDiagnostics();
     if (typeof bridge.onGuildBuffLevelsUpdated === "function") {
       try {
         bridge.onGuildBuffLevelsUpdated();
@@ -436,7 +446,7 @@
 
   function publishGuildPointSummaryUpdate() {
     bridge.guildPointSummaryRevision = Math.min(Number.MAX_SAFE_INTEGER, bridge.guildPointSummaryRevision + 1);
-    publishBridgeDiagnostics();
+    scheduleBridgeDiagnostics();
     if (typeof bridge.onGuildPointSummaryUpdated === "function") {
       try {
         bridge.onGuildPointSummaryUpdated();
@@ -605,7 +615,13 @@
       const message = JSON.parse(rawMessage);
       diagnostics.lastMessageType = String((message && message.type) || "");
       keepMarketData(message, "websocket");
-      keepGuildData(message);
+      // All fields read by keepGuildData contain one of these markers. This
+      // conservative raw-text gate also accepts unknown message types/nesting.
+      // Escaped keys take the full path so JSON Unicode escapes cannot hide data.
+      if (
+        ["guild", "Guild", "itemDetail", "haracterItems", "currentWeek", "\\"].some((key) => rawMessage.includes(key))
+      )
+        keepGuildData(message);
       const trialApi = window.MwiGuildTrialHistory;
       if (trialApi) {
         const previousContext = bridge.trialHistoryContext;
@@ -625,7 +641,7 @@
       diagnostics.lastMessageType = "non_json";
       // Ignore non-JSON protocol frames.
     }
-    publishBridgeDiagnostics();
+    scheduleBridgeDiagnostics();
   }
 
   let lastMarketDomSignature = "";
@@ -636,17 +652,37 @@
   const guildPointNodes = new Set();
   const MARKET_DOM_SELECTOR = '[class*="MarketplacePanel_"]';
 
+  function shortGuildPointText(root) {
+    if (!root) return "";
+    if (typeof window.document.createTreeWalker !== "function")
+      return String(root.textContent || "")
+        .replace(/\s+/g, " ")
+        .trim();
+    const walker = window.document.createTreeWalker(root, 4); // SHOW_TEXT
+    let text = "";
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      text = (text + node.nodeValue).replace(/\s+/g, " ");
+      // A matching label is at most 80 characters. Do not concatenate a whole
+      // chat/member/icon panel just because one descendant changed its text.
+      if (text.trim().length > 80) return "";
+    }
+    return text.trim();
+  }
+
   function currentWeekGuildPointsFromDom(root, descendants = true) {
     if (!root) return null;
     const patterns = [
       /^本周公会点数\s*[:：]\s*([\d,]+)$/,
       /^(?:Guild Points This Week|This Week(?:'s)? Guild Points)\s*[:：]\s*([\d,]+)$/i
     ];
+    const textRoot = root === window.document ? root.body || root.documentElement : root;
+    const rootText = descendants ? String(textRoot?.textContent || "") : shortGuildPointText(textRoot);
+    // Switching native guild tabs can insert thousands of icon/member nodes.
+    // Without a possible label, no descendant can match: avoid enumerating them.
+    if (!/本周公会点数|Guild\s+Points\s+This\s+Week|This\s+Week(?:'s)?\s+Guild\s+Points/i.test(rootText)) return null;
     const elements = descendants && root.querySelectorAll ? root.querySelectorAll("div, span, p") : [];
     for (const element of [root, ...elements]) {
-      const text = String(element && element.textContent ? element.textContent : "")
-        .replace(/\s+/g, " ")
-        .trim();
+      const text = (element === root ? rootText : shortGuildPointText(element)).replace(/\s+/g, " ").trim();
       if (!text || text.length > 80) continue;
       for (const pattern of patterns) {
         const match = text.match(pattern);

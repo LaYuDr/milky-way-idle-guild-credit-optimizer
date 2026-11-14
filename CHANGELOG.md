@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.80] - 2026-11-14
+
+### Changed
+
+- 优化游戏公会标签切换时的列表扫描，限制公会点数读取时的大容器文本遍历，减少无关消息扫描并合并诊断更新。
+
 ## [1.2.79] - 2026-11-14
 
 ### Changed

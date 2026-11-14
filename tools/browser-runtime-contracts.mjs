@@ -184,5 +184,100 @@ export async function auditRuntimeContracts(page) {
       }
     })
   );
+  Object.assign(checks, await auditGuildTabDomWork(page));
   return { checks, firstRows, updatedRows };
+}
+
+async function auditGuildTabDomWork(page) {
+  return page.evaluate(async () => {
+    const { document, Element, Node, MutationObserver, window } = globalThis;
+    const pause = (ms) =>
+      new Promise((resolve) => {
+        setTimeout(resolve, ms);
+      });
+    await pause(350);
+    const host = document.createElement("section");
+    const bar = document.createElement("nav");
+    const content = document.createElement("div");
+    host.append(bar, content);
+    document.body.append(host);
+    const labels = ["概览", "成员", "申请", "试炼", "建筑", "商店", "图标"];
+    const markup = Array.from(
+      { length: 2000 },
+      (_, index) => `<div><span>Entry ${index}</span><span>${index}</span></div>`
+    ).join("");
+    for (const label of labels) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.addEventListener("click", () => {
+        content.innerHTML = markup;
+        content.dataset.selected = label;
+      });
+      bar.append(button);
+    }
+    const queryAll = Element.prototype.querySelectorAll;
+    let subtreeScans = 0;
+    Element.prototype.querySelectorAll = function (selector) {
+      if (selector === "div, span, p" && host.contains(this)) subtreeScans++;
+      return queryAll.call(this, selector);
+    };
+    let completed = 0;
+    let ancestorTextReads = 0;
+    try {
+      for (const button of bar.children) {
+        button.click();
+        await pause(80);
+        if (content.dataset.selected === button.textContent) completed++;
+      }
+      const textContent = Object.getOwnPropertyDescriptor(Node.prototype, "textContent");
+      Object.defineProperty(content, "textContent", {
+        configurable: true,
+        get() {
+          ancestorTextReads++;
+          return textContent.get.call(this);
+        }
+      });
+      // A small counter update inside a large native panel must not concatenate
+      // all of its unchanged siblings' text while inspecting ancestors.
+      content.firstElementChild.firstElementChild.firstChild.data = "Updated counter";
+      await pause(100);
+    } finally {
+      Element.prototype.querySelectorAll = queryAll;
+      host.remove();
+    }
+    await pause(350);
+    const bridge = globalThis.window.__mwiGuildCreditBridge;
+    const before = bridge.diagnostics.messageCount;
+    let diagnosticWrites = 0;
+    const observer = new MutationObserver((records) => {
+      diagnosticWrites += records.length;
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-mwi-credit-bridge-diagnostics"]
+    });
+    let immediate;
+    let after;
+    try {
+      for (let index = 0; index < 100; index++) {
+        window.dispatchEvent(
+          new CustomEvent("__mwiGuildCreditSocketMessageV1", {
+            detail: JSON.stringify({ type: "combat_updated", damage: index })
+          })
+        );
+      }
+      immediate = bridge.diagnostics.messageCount;
+      await pause(300);
+      after = JSON.parse(document.documentElement.getAttribute("data-mwi-credit-bridge-diagnostics"));
+    } finally {
+      observer.disconnect();
+    }
+    return {
+      nativeGuildTabFixturesAllSwitch: completed === labels.length,
+      guildTabListsSkipPointSubtreeScans: subtreeScans === 0,
+      counterChangesDoNotReadLargeAncestorText: ancestorTextReads === 0,
+      socketBurstIsProcessedImmediately: immediate === before + 100,
+      socketBurstCoalescesDiagnosticWrites: diagnosticWrites === 1 && after.messageCount === before + 100
+    };
+  });
 }

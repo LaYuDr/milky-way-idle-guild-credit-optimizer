@@ -1715,7 +1715,7 @@ test("正式版桥接可从公会试炼页面只读提取本周公会点数", ()
       return 1;
     },
     document: {
-      documentElement: { setAttribute() {} },
+      documentElement: { textContent: "本周公会点数: 9,648", setAttribute() {} },
       querySelectorAll() {
         return [{ textContent: "本周公会点数: 9,648" }];
       }

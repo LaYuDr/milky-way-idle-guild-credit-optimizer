@@ -47,6 +47,19 @@ old page from overwriting imported or cleared data. Browser checks must wait for
 the saved revision when inspecting storage; a rendered quote can precede its
 disk write. The `runtime-contracts` suite checks merged writes, reload recovery,
 and incremental DOM discovery of guild points without repeated whole-page scans.
+It also switches seven simulated native guild tabs with large lists, checking
+that subtrees without a possible weekly-points label are not enumerated. Split
+labels and whitespace remain supported. Changed-node ancestor checks stop after
+80 normalized text characters rather than concatenating an entire large panel.
+This fixture is not a live-game timing
+measurement.
+
+Socket frames are still parsed and delivered immediately. The guild-data walk is
+skipped only when the raw frame contains none of its field-name markers; any JSON
+escape keeps the full path, including escaped property names and unknown message
+types. Market and trial handling are unchanged. In-memory diagnostics remain
+current, while data-triggered diagnostic DOM writes are coalesced in a 250ms
+window without postponing the timer on each frame. Startup status is immediate.
 
 Focused verification:
 
