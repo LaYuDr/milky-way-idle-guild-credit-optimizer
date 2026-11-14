@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.79] - 2026-11-14
+
+### Changed
+
+- 减少页面重复扫描、监听重建和初始化解析，合并行情保存，优化统计刷新与物品名称查找，并修复窄侧栏神龛费用文字溢出。
+
 ## [1.2.78] - 2026-11-09
 
 ### Changed

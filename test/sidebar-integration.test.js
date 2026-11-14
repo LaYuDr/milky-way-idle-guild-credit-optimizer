@@ -243,12 +243,15 @@ test("stale cleanup preserves foreign tabs cloned from Guild, including already 
 // Test controller decisions at its DOM/interaction module boundaries. The DOM
 // helpers and actual MWITools mutation behavior have separate browser coverage.
 function controllerFixture() {
-  const calls = { createdTabs: 0, preparedTabs: [], shown: 0, focused: 0, removedTabs: 0 };
+  const calls = { createdTabs: 0, preparedTabs: [], shown: 0, focused: 0, removedTabs: 0, observes: 0, disconnects: 0 };
   const foreignTab = { id: "mwitools-asset-history-tab", selected: true };
   const planningTab = { id: "mwitools-planning-tab" };
   const foreignPanel = { hidden: false };
   const tabBar = {
     children: [],
+    contains(node) {
+      return this.children.includes(node);
+    },
     addEventListener() {},
     removeEventListener() {},
     append(tab) {
@@ -264,6 +267,10 @@ function controllerFixture() {
     }
   };
   const tab = {
+    nodeType: 1,
+    contains(node) {
+      return node === this;
+    },
     dataset: { mwiCreditTab: "true" },
     parentElement: tabBar,
     isConnected: true,
@@ -290,11 +297,18 @@ function controllerFixture() {
   };
   const fixture = { locale: "en", found: { tabBar, panelHost, tabPrototype: {} } };
   const windowRef = {
-    document: { activeElement: foreignTab },
+    document: { activeElement: foreignTab, documentElement: {} },
     addEventListener() {},
     MutationObserver: class {
-      observe() {}
-      disconnect() {}
+      constructor(callback) {
+        fixture.mutate = callback;
+      }
+      observe() {
+        calls.observes++;
+      }
+      disconnect() {
+        calls.disconnects++;
+      }
     }
   };
   let active = false;
@@ -452,4 +466,28 @@ test("Guild remount never reclaims selection from another tab", () => {
   controller.refresh();
   assert.equal(state.panel.hidden, true);
   assert.equal(calls.shown, 0);
+});
+
+test("unrelated page mutations do not resubscribe the sidebar observer", () => {
+  const { fixture, controller, tab, calls } = controllerFixture();
+  fixture.locale = "zh-CN";
+  controller.refresh();
+  const before = { observes: calls.observes, disconnects: calls.disconnects };
+  for (let i = 0; i < 1000; i++) fixture.mutate([{ target: { nodeType: 1, contains: () => false } }]);
+  assert.equal(calls.observes, before.observes);
+  assert.equal(calls.disconnects, before.disconnects);
+  fixture.mutate([{ target: tab }]);
+  assert.ok(calls.disconnects > before.disconnects, "relevant changes still reconcile with observer disconnected");
+  assert.ok(calls.observes > before.observes, "observation resumes after reconciliation");
+});
+
+test("a disconnected panel is restored even if the mutation target is unrelated", () => {
+  const { fixture, controller, state, calls } = controllerFixture();
+  fixture.locale = "zh-CN";
+  controller.refresh();
+  const before = calls.observes;
+  state.panel.isConnected = false;
+  fixture.mutate([{ target: { nodeType: 1, contains: () => false } }]);
+  assert.equal(state.panel.isConnected, true);
+  assert.ok(calls.observes > before);
 });

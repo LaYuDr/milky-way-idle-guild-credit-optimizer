@@ -205,6 +205,13 @@
   const escapeHtml = domApi.escapeHtml;
   const itemHridFromIcon = domApi.itemHridFromIcon;
   const enhancementLevelFromIcon = domApi.enhancementLevelFromIcon;
+  const marketStorageTask = schedulerApi.createDebouncedTask({
+    task: () => pluginStorage.persistLiveMarketData(state.marketLiveData, state.marketLiveRevision),
+    delay: 250,
+    maxWait: 2000,
+    setTimer: window.setTimeout.bind(window),
+    clearTimer: window.clearTimeout.bind(window)
+  });
   const guildTokenBudgetRefreshTask = schedulerApi.createDebouncedTask({
     task: (panel) => refreshGuildUpgrade(panel),
     delay: 80,
@@ -282,7 +289,7 @@
     return pluginStorage.persistPluginUiState(state);
   }
   function persistLiveMarketData() {
-    pluginStorage.persistLiveMarketData(state.marketLiveData, state.marketLiveRevision);
+    marketStorageTask.schedule();
   }
   function setPriceReference(reference) {
     if (!PRICE_REFERENCES[reference]) return;
@@ -926,10 +933,17 @@
       scheduleGuildExchangeAdvisor();
   }
 
+  function flushMarketStorage() {
+    if (document.hidden) marketStorageTask.flush();
+  }
+
   function disposeRuntime(event) {
+    marketStorageTask.flush();
     // A cached page resumes with its live runtime; dispose only on a real exit.
     if (event?.persisted) return;
     window.removeEventListener("pagehide", disposeRuntime);
+    document.removeEventListener("visibilitychange", flushMarketStorage);
+    marketStorageTask.dispose();
     storageTransferView.dispose();
     disposeUpgradePlanning?.();
     trialHistoryView.dispose();
@@ -965,6 +979,7 @@
   document.addEventListener("input", exchangeModalInteractionHandler, true);
   document.addEventListener("click", exchangeModalInteractionHandler, true);
   window.addEventListener("pagehide", disposeRuntime);
+  document.addEventListener("visibilitychange", flushMarketStorage);
   if (document.body) startGuildExchangeAdvisor();
   else document.addEventListener("DOMContentLoaded", startGuildExchangeAdvisor, { once: true });
   sidebarController.start();

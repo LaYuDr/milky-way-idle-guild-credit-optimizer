@@ -39,6 +39,15 @@ continues to produce ordinary schema 1/2 records for external tools and imports.
 Tests and diagnostics that inspect localStorage directly should call
 `MwiGuildStorageCodec.decode(rawValue)` before parsing eligible values.
 
+Live quotes update memory immediately. A batch of bridge records schedules one
+save; successive updates share a 250ms trailing timer, with a 2-second maximum
+wait. Hiding or leaving the page flushes pending quotes, including before a
+back/forward-cache suspension. The storage-generation guard still prevents an
+old page from overwriting imported or cleared data. Browser checks must wait for
+the saved revision when inspecting storage; a rendered quote can precede its
+disk write. The `runtime-contracts` suite checks merged writes, reload recovery,
+and incremental DOM discovery of guild points without repeated whole-page scans.
+
 Focused verification:
 
 ```bash
@@ -78,6 +87,8 @@ After building the production bundle, run:
 npm run test:browser -- --suite usage --channel chrome
 npm run test:browser -- --suite settings --channel chrome
 ```
+
+The usage runner also checks that unrelated DOM changes do not read usage settings or restart the reporting timer, and that replacing the settings host mounts the current state and disposes the detached controls.
 
 The usage runner uses the settings matrix (eleven Chinese widths from 320–1200px,
 English 320/610/900) with mocked GM storage/transport on intercepted documents.

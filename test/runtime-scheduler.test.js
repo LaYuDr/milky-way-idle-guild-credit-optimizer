@@ -82,3 +82,51 @@ test("帧任务只占用一帧并可合并强制刷新标志", () => {
   queue.flush();
   assert.deepEqual(calls, [true]);
 });
+
+test("持续更新保留首次保存期限，期限执行最后参数且不会重复执行尾随任务", () => {
+  const timers = new Map();
+  let nextId = 0;
+  const calls = [];
+  const task = schedulerApi.createDebouncedTask({
+    task: (value) => calls.push(value),
+    delay: 250,
+    maxWait: 2000,
+    setTimer(callback, delay) {
+      timers.set(++nextId, { callback, delay });
+      return nextId;
+    },
+    clearTimer: (id) => timers.delete(id)
+  });
+  task.schedule(1);
+  const deadline = [...timers.entries()].find(([, timer]) => timer.delay === 2000);
+  for (let index = 2; index <= 10; index += 1) task.schedule(index);
+  assert.equal(timers.size, 2);
+  assert.equal(timers.get(deadline[0]), deadline[1]);
+  deadline[1].callback();
+  assert.deepEqual(calls, [10]);
+  assert.equal(timers.size, 0);
+  assert.equal(task.flush(), false);
+});
+
+test("离开页面时立即保存一次，取消或销毁后不会写入旧缓存", () => {
+  const queue = fakeQueue();
+  const calls = [];
+  const task = schedulerApi.createDebouncedTask({
+    task: (value) => calls.push(value),
+    maxWait: 2000,
+    setTimer: queue.set,
+    clearTimer: queue.clear
+  });
+  task.schedule("latest");
+  assert.equal(task.flush(), true);
+  assert.deepEqual(calls, ["latest"]);
+  assert.equal(queue.size(), 0);
+  task.schedule("cancelled");
+  task.cancel();
+  assert.equal(task.flush(), false);
+  task.schedule("disposed");
+  task.dispose();
+  assert.equal(task.flush(), false);
+  queue.flush();
+  assert.deepEqual(calls, ["latest"]);
+});

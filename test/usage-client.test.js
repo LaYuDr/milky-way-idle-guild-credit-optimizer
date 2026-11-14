@@ -424,3 +424,39 @@ test("duplicate bootstrap is inert and BFCache resume restarts polling", async (
   assert.equal(f.menus.size, 0);
   app.dispose();
 });
+
+for (const enabled of [false, true]) {
+  test(`unrelated DOM changes leave usage settings and timer untouched when ${enabled ? "on" : "off"}`, async () => {
+    const f = bootFixture();
+    let mutate;
+    f.env.document.querySelectorAll = () => [];
+    f.env.MutationObserver = class {
+      constructor(callback) {
+        mutate = callback;
+      }
+      observe() {}
+      disconnect() {}
+    };
+    let reads = 0;
+    const getValue = f.gm.getValue;
+    f.gm.getValue = (...args) => {
+      reads++;
+      return getValue(...args);
+    };
+    const app = boot({ ...f.config, defaultEnabled: enabled }, f.gm, f.env);
+    try {
+      await flush();
+      const beforeReads = reads;
+      const intervalIds = () => [...f.timers].filter(([, timer]) => timer.type === "interval").map(([id]) => id);
+      const beforeIntervals = intervalIds();
+      assert.equal(beforeIntervals.length, enabled ? 1 : 0, "timer starts even without a settings host");
+      for (let i = 0; i < 1000; i++) {
+        mutate([{ addedNodes: [{ querySelectorAll: () => [] }], removedNodes: [{}] }]);
+      }
+      assert.equal(reads - beforeReads, 0, "ordinary game changes must not read GM storage");
+      assert.deepEqual(intervalIds(), beforeIntervals, "page changes must not postpone the reporting timer");
+    } finally {
+      app.dispose();
+    }
+  });
+}

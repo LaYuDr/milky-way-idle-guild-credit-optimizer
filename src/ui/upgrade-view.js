@@ -88,11 +88,13 @@
     }
 
     function itemNameForMaterial(itemHrid) {
-      const details = Array.isArray(state.itemDetails)
-        ? state.itemDetails.map((detail) => [detail && (detail.itemHrid || detail.hrid), detail])
-        : Object.entries(state.itemDetails || {});
-      const detail = details.find(([hrid]) => hrid === itemHrid);
-      return resolveItemName(itemHrid, detail && detail[1] && detail[1].name);
+      const details = state.itemDetails;
+      const detail = Array.isArray(details)
+        ? details.find((item) => item && (item.itemHrid || item.hrid) === itemHrid)
+        : details && Object.hasOwn(details, itemHrid)
+          ? details[itemHrid]
+          : null;
+      return resolveItemName(itemHrid, detail && detail.name);
     }
 
     function materialOrder(left, right) {

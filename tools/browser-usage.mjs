@@ -20,8 +20,16 @@ const adapter = () => {
   const listeners = new Map();
   let serial = 0;
   globalThis.usageRequests = [];
+  globalThis.usageStorageReads = 0;
+  globalThis.usageTimerStarts = 0;
+  const setInterval = globalThis.setInterval.bind(globalThis);
+  globalThis.setInterval = (...args) => {
+    globalThis.usageTimerStarts++;
+    return setInterval(...args);
+  };
   globalThis.holdUsageRequests = localStorage.getItem("__fixture_hold") === "true";
   globalThis.GM_getValue = (key, fallback) => {
+    globalThis.usageStorageReads++;
     const raw = localStorage.getItem(key);
     return raw === null ? fallback : JSON.parse(raw);
   };
@@ -97,6 +105,43 @@ try {
     assert.equal((await requests()).length, 1);
     assert.deepEqual(Object.keys((await requests())[0].body), ["plugin_id", "installation_hash", "version"]);
     assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+    const mutationWork = await page.evaluate(async () => {
+      const reads = globalThis.usageStorageReads;
+      const timers = globalThis.usageTimerStarts;
+      for (let i = 0; i < 20; i++) {
+        const node = document.createElement("span");
+        node.textContent = `game update ${i}`;
+        document.querySelector("main").append(node);
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+        node.remove();
+        await new Promise((resolve) => {
+          setTimeout(resolve, 0);
+        });
+      }
+      return { reads: globalThis.usageStorageReads - reads, timers: globalThis.usageTimerStarts - timers };
+    });
+    assert.deepEqual(mutationWork, { reads: 0, timers: 0 }, "unrelated DOM changes do not refresh usage state");
+    const remounted = await page.evaluate(async () => {
+      const old = document.querySelector("[data-layu-usage-settings]");
+      const replacement = old.cloneNode(false);
+      const timers = globalThis.usageTimerStarts;
+      old.replaceWith(replacement);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      return {
+        pressed: replacement.shadowRoot?.querySelector('[data-action="toggle"]')?.getAttribute("aria-pressed"),
+        oldChildren: old.shadowRoot.childElementCount,
+        timers: globalThis.usageTimerStarts - timers
+      };
+    });
+    assert.deepEqual(
+      remounted,
+      { pressed: "true", oldChildren: 0, timers: 0 },
+      "settings remount without restarting timer"
+    );
     await toggle.evaluate((node) => node.click());
     assert.equal((await requests()).length, 1, "synthetic clicks cannot change preference");
     await page.evaluate(() => {

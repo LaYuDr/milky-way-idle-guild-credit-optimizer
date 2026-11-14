@@ -64,6 +64,8 @@
       MARKETPLACE_SNAPSHOT_FORBIDDEN_BACKOFF_MS
     } = runtimeConfig;
     let snapshotLoadPromise = null;
+    let initDataRaw = null;
+    let initData = null;
 
     function scanGuildPointFields(rootValue, maxDepth = 8, maxScanned = 400) {
       const pending = [{ value: rootValue, depth: 0 }];
@@ -179,15 +181,24 @@
       } catch (_) {
         return false;
       }
-      if (!raw) return false;
+      if (!raw) {
+        initDataRaw = null;
+        initData = null;
+        return false;
+      }
       try {
-        const decoded = decompressFromUtf16(raw);
-        let data;
-        try {
-          data = JSON.parse(decoded || raw);
-        } catch (_) {
-          data = JSON.parse(raw);
+        if (raw !== initDataRaw) {
+          initDataRaw = raw;
+          initData = null;
+          // Some clients store plain JSON. Do not try to decompress that text.
+          try {
+            initData = JSON.parse(raw);
+          } catch (_) {
+            initData = JSON.parse(decompressFromUtf16(raw) || raw);
+          }
         }
+        const data = initData;
+        if (!data || typeof data !== "object") return false;
         // initClientData is a durable fallback and can outlive a game data update.
         // Never let it overwrite values already captured from the current session.
         const hasItems = !state.itemDetails && setItemDetails(data.itemDetailMap || data.itemDetailDict);
@@ -329,10 +340,6 @@
         receivedAt: observedAt || Date.now(),
         snapshotTimestamp: state.snapshotTimestamp
       });
-      if (changed) {
-        persistLiveMarketData();
-        scheduleMarketDataRefresh();
-      }
       return changed;
     }
 
@@ -422,6 +429,10 @@
             // Ignore non-JSON protocol frames.
           }
         }
+      }
+      if (marketChanged) {
+        persistLiveMarketData();
+        scheduleMarketDataRefresh();
       }
       return marketChanged;
     }

@@ -170,3 +170,68 @@ test("旧桥接相同市场消息去重，但新到达时间允许相同报价�
   assert.equal(gameData.hydrateBridgeData(), true);
   assert.deepEqual(calls, ["persist", "market", "persist", "market"]);
 });
+
+test("一次补处理多条行情只保存和刷新一次，所有报价和最新修订都保留", () => {
+  const bridge = {
+    marketObserverActive: true,
+    marketOrderBookRevision: 10,
+    marketOrderBooks: Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => [
+        `item-${index}`,
+        {
+          revision: index + 1,
+          receivedAt: Date.now(),
+          update: { itemHrid: `/items/material_${index}`, levels: { 0: { a: index + 100 } } }
+        }
+      ])
+    )
+  };
+  const { state, calls, gameData, pluginStorage } = createHarness(bridge);
+  assert.equal(gameData.hydrateBridgeData(), true);
+  assert.deepEqual(calls, ["persist", "market"]);
+  assert.equal(state.marketBridgeRevision, 10);
+  const restored = pluginStorage.loadSavedLiveMarketData();
+  assert.equal(Object.keys(restored.liveData).length, 10);
+  assert.equal(restored.revision, 10);
+  for (let index = 0; index < 10; index += 1)
+    assert.equal(restored.liveData[`/items/material_${index}`].levels[0].a, index + 100);
+});
+
+test("缺少可选初始化字段时复用解压结果，内容变化和损坏后恢复仍重新读取", () => {
+  const lz = require("../src/vendor/lz-string.js");
+  let parses = 0;
+  let raw = lz.compressToUTF16(JSON.stringify({ itemDetailMap: { "/items/beast_hide": { name: "Hide" } } }));
+  const sandbox = {
+    window: {},
+    JSON: {
+      parse(text) {
+        parses += 1;
+        return JSON.parse(text);
+      }
+    }
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve("../src/runtime/game-data.js"), "utf8"), sandbox);
+  const state = { conversionCache: new Map() };
+  const gameData = sandbox.MwiGuildCreditGameData.createGameData({
+    state,
+    pageWindow: { localStorage: { getItem: () => raw } },
+    ...gameStateApi.createGameStateAdapter(state)
+  });
+  assert.equal(gameData.hydrateLocalInitData(), true);
+  const initialParses = parses;
+  for (let index = 0; index < 10; index += 1) gameData.hydrateLocalInitData();
+  assert.equal(parses, initialParses);
+  state.itemDetails = null;
+  assert.equal(gameData.hydrateLocalInitData(), true, "状态需要再次补齐时仍应用已解析数据");
+  assert.equal(state.itemDetails["/items/beast_hide"].name, "Hide");
+  assert.equal(parses, initialParses);
+  raw = "broken";
+  assert.equal(gameData.hydrateLocalInitData(), false);
+  const brokenParses = parses;
+  assert.equal(gameData.hydrateLocalInitData(), false);
+  assert.equal(parses, brokenParses);
+  raw = JSON.stringify({ guildBuildingMap: {} });
+  assert.equal(gameData.hydrateLocalInitData(), true);
+  assert.equal(state.guildBuildingLevelsComplete, true);
+  assert.ok(parses > brokenParses);
+});

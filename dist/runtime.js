@@ -1,5 +1,5 @@
 // MWI_GUILD_CREDIT_RUNTIME
-window.MwiGuildCreditVersion = "1.2.78";
+window.MwiGuildCreditVersion = "1.2.79";
 
 // SOURCE: src/vendor/lz-string.js
 /*
@@ -3282,14 +3282,19 @@ window.MwiGuildCreditVersion = "1.2.78";
   let lastMarketDomSignature = "";
   let marketDomScanScheduled = false;
   let marketDomObserver = null;
+  let marketDomDirty = true;
+  const guildPointSubtrees = new Set();
+  const guildPointNodes = new Set();
+  const MARKET_DOM_SELECTOR = '[class*="MarketplacePanel_"]';
 
-  function currentWeekGuildPointsFromDom(documentRef) {
-    if (!documentRef || typeof documentRef.querySelectorAll !== "function") return null;
+  function currentWeekGuildPointsFromDom(root, descendants = true) {
+    if (!root) return null;
     const patterns = [
       /^本周公会点数\s*[:：]\s*([\d,]+)$/,
       /^(?:Guild Points This Week|This Week(?:'s)? Guild Points)\s*[:：]\s*([\d,]+)$/i
     ];
-    for (const element of documentRef.querySelectorAll("div, span, p")) {
+    const elements = descendants && root.querySelectorAll ? root.querySelectorAll("div, span, p") : [];
+    for (const element of [root, ...elements]) {
       const text = String(element && element.textContent ? element.textContent : "")
         .replace(/\s+/g, " ")
         .trim();
@@ -3307,7 +3312,7 @@ window.MwiGuildCreditVersion = "1.2.78";
   function scanMarketDom() {
     marketDomScanScheduled = false;
     let changed = false;
-    if (marketDomApi && typeof marketDomApi.readMarketDomSnapshot === "function") {
+    if (marketDomDirty && marketDomApi && typeof marketDomApi.readMarketDomSnapshot === "function") {
       const snapshot = marketDomApi.readMarketDomSnapshot(window.document);
       if (snapshot && snapshot.signature !== lastMarketDomSignature) {
         const message = marketDomApi.createMarketMessage(snapshot);
@@ -3319,7 +3324,27 @@ window.MwiGuildCreditVersion = "1.2.78";
         }
       }
     }
-    const currentWeekPoints = currentWeekGuildPointsFromDom(window.document);
+    marketDomDirty = false;
+    let currentWeekPoints = null;
+    // Initial discovery scans once. Later mutations inspect only inserted
+    // subtrees and changed text/ancestors, never every div on an unrelated click.
+    for (const root of guildPointSubtrees) {
+      if (root.isConnected === false) continue;
+      let parent = root.parentNode;
+      while (parent && !guildPointSubtrees.has(parent)) parent = parent.parentNode;
+      if (parent) continue;
+      currentWeekPoints = currentWeekGuildPointsFromDom(root);
+      if (currentWeekPoints !== null) break;
+    }
+    if (currentWeekPoints === null) {
+      for (const node of guildPointNodes) {
+        if (node.isConnected === false) continue;
+        currentWeekPoints = currentWeekGuildPointsFromDom(node, false);
+        if (currentWeekPoints !== null) break;
+      }
+    }
+    guildPointSubtrees.clear();
+    guildPointNodes.clear();
     if (currentWeekPoints !== null && currentWeekPoints !== bridge.guildCurrentWeekPoints) {
       bridge.guildCurrentWeekPoints = currentWeekPoints;
       if (bridge.guildPointSummary) bridge.guildPointSummary = { ...bridge.guildPointSummary, currentWeekPoints };
@@ -3337,16 +3362,35 @@ window.MwiGuildCreditVersion = "1.2.78";
     schedule(scanMarketDom, 40);
   }
 
+  function collectDomChanges(records) {
+    for (const record of records) {
+      let element = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (element?.closest?.(MARKET_DOM_SELECTOR)) marketDomDirty = true;
+      // Include parents for labels and values split across adjacent spans.
+      for (let depth = 0; element && depth < 3; depth += 1, element = element.parentElement) {
+        if (element === window.document.body || element === window.document.documentElement) break;
+        guildPointNodes.add(element);
+      }
+      for (const node of record.addedNodes || []) {
+        if (node.nodeType !== 1) continue;
+        guildPointSubtrees.add(node);
+        if (node.matches?.(MARKET_DOM_SELECTOR) || node.querySelector?.(MARKET_DOM_SELECTOR)) marketDomDirty = true;
+      }
+    }
+    if (marketDomDirty || guildPointNodes.size || guildPointSubtrees.size) scheduleMarketDomScan();
+  }
+
   function installMarketDomObserver() {
     if (marketDomObserver || !window.document) return false;
     const root = window.document.documentElement;
     const Observer = window.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
     if (!root || typeof Observer !== "function") return false;
-    marketDomObserver = new Observer(scheduleMarketDomScan);
+    marketDomObserver = new Observer(collectDomChanges);
     marketDomObserver.observe(root, { subtree: true, childList: true, characterData: true });
     bridge.marketDomObserverActive = true;
     diagnostics.domObserverActive = true;
     publishBridgeDiagnostics();
+    guildPointSubtrees.add(window.document);
     scheduleMarketDomScan();
     return true;
   }
@@ -9439,25 +9483,34 @@ window.MwiGuildCreditVersion = "1.2.78";
   "use strict";
 
   function createDebouncedTask(options) {
-    const { task, delay = 0, setTimer = setTimeout, clearTimer = clearTimeout } = options;
+    const { task, delay = 0, maxWait = 0, setTimer = setTimeout, clearTimer = clearTimeout } = options;
     let timer = null;
+    let deadline = null;
     let latestArgs = [];
     let disposed = false;
 
     function cancel() {
-      if (timer === null) return;
-      clearTimer(timer);
+      if (timer !== null) clearTimer(timer);
+      if (deadline !== null) clearTimer(deadline);
       timer = null;
+      deadline = null;
+      latestArgs = [];
+    }
+
+    function flush() {
+      if (disposed || timer === null) return false;
+      const args = latestArgs;
+      cancel();
+      task(...args);
+      return true;
     }
 
     function schedule(...args) {
       if (disposed) return false;
       latestArgs = args;
-      cancel();
-      timer = setTimer(() => {
-        timer = null;
-        task(...latestArgs);
-      }, delay);
+      if (timer !== null) clearTimer(timer);
+      timer = setTimer(flush, delay);
+      if (maxWait > 0 && deadline === null) deadline = setTimer(flush, maxWait);
       return true;
     }
 
@@ -9470,6 +9523,7 @@ window.MwiGuildCreditVersion = "1.2.78";
     return {
       schedule,
       cancel,
+      flush,
       dispose,
       pending: () => timer !== null,
       disposed: () => disposed
@@ -9874,6 +9928,8 @@ window.MwiGuildCreditVersion = "1.2.78";
       MARKETPLACE_SNAPSHOT_FORBIDDEN_BACKOFF_MS
     } = runtimeConfig;
     let snapshotLoadPromise = null;
+    let initDataRaw = null;
+    let initData = null;
 
     function scanGuildPointFields(rootValue, maxDepth = 8, maxScanned = 400) {
       const pending = [{ value: rootValue, depth: 0 }];
@@ -9989,15 +10045,24 @@ window.MwiGuildCreditVersion = "1.2.78";
       } catch (_) {
         return false;
       }
-      if (!raw) return false;
+      if (!raw) {
+        initDataRaw = null;
+        initData = null;
+        return false;
+      }
       try {
-        const decoded = decompressFromUtf16(raw);
-        let data;
-        try {
-          data = JSON.parse(decoded || raw);
-        } catch (_) {
-          data = JSON.parse(raw);
+        if (raw !== initDataRaw) {
+          initDataRaw = raw;
+          initData = null;
+          // Some clients store plain JSON. Do not try to decompress that text.
+          try {
+            initData = JSON.parse(raw);
+          } catch (_) {
+            initData = JSON.parse(decompressFromUtf16(raw) || raw);
+          }
         }
+        const data = initData;
+        if (!data || typeof data !== "object") return false;
         // initClientData is a durable fallback and can outlive a game data update.
         // Never let it overwrite values already captured from the current session.
         const hasItems = !state.itemDetails && setItemDetails(data.itemDetailMap || data.itemDetailDict);
@@ -10139,10 +10204,6 @@ window.MwiGuildCreditVersion = "1.2.78";
         receivedAt: observedAt || Date.now(),
         snapshotTimestamp: state.snapshotTimestamp
       });
-      if (changed) {
-        persistLiveMarketData();
-        scheduleMarketDataRefresh();
-      }
       return changed;
     }
 
@@ -10232,6 +10293,10 @@ window.MwiGuildCreditVersion = "1.2.78";
             // Ignore non-JSON protocol frames.
           }
         }
+      }
+      if (marketChanged) {
+        persistLiveMarketData();
+        scheduleMarketDataRefresh();
       }
       return marketChanged;
     }
@@ -11192,11 +11257,10 @@ window.MwiGuildCreditVersion = "1.2.78";
       restoreFocusWrites();
     }
 
-    function processMutations(records) {
-      if (destroyed) return;
-      if (state.creditTab?.dataset.mwiCreditSuperseded === "true") return onChange();
-      if (!integration || !state.creditTab?.isConnected || !state.panel?.isConnected) return onChange();
-      const relevant = records.some(({ target }) => {
+    function needsReconcile(records) {
+      if (state.creditTab?.dataset.mwiCreditSuperseded === "true") return true;
+      if (!integration || !state.creditTab?.isConnected || !state.panel?.isConnected) return true;
+      return records.some(({ target }) => {
         const element = target.nodeType === 1 ? target : target.parentElement;
         return (
           element === integration.panelHost ||
@@ -11207,7 +11271,11 @@ window.MwiGuildCreditVersion = "1.2.78";
           element?.contains(integration.tabBar)
         );
       });
-      if (!relevant) return;
+    }
+
+    function processMutations() {
+      if (state.creditTab?.dataset.mwiCreditSuperseded === "true") return onChange();
+      if (!integration || !state.creditTab?.isConnected || !state.panel?.isConnected) return onChange();
       const others = Array.from(integration.tabBar.children).some(
         (tab) => tab !== state.creditTab && !tab.hidden && isSelected(tab)
       );
@@ -11217,11 +11285,11 @@ window.MwiGuildCreditVersion = "1.2.78";
 
     let reconciling = false;
     function mutations(records) {
-      if (destroyed) return;
+      if (destroyed || !needsReconcile(records)) return;
       observer.disconnect();
       reconciling = true;
       try {
-        processMutations(records);
+        processMutations();
       } finally {
         reconciling = false;
         observedRoot = null;
@@ -11806,8 +11874,9 @@ window.MwiGuildCreditVersion = "1.2.78";
         #mwi-credit-optimizer .mwi-status[data-role="upgrade-status"]{margin:7px 0 3px;color:#c9cbeb;font-size:11px;text-align:center}
         #mwi-credit-optimizer .mwi-plan-summary{justify-content:flex-start;gap:5px;margin:6px 0}
         #mwi-credit-optimizer .mwi-upgrade-cost-summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;margin:7px 0;padding:8px 10px;box-shadow:none}
-        #mwi-credit-optimizer .mwi-upgrade-cost-summary>div:not(.mwi-upgrade-cost-note):not(.mwi-upgrade-cost-title){display:flex;align-items:baseline;gap:6px}
+        #mwi-credit-optimizer .mwi-upgrade-cost-summary>div:not(.mwi-upgrade-cost-note):not(.mwi-upgrade-cost-title){display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
         #mwi-credit-optimizer .mwi-upgrade-cost-summary strong{font-size:14px}
+        #mwi-credit-optimizer .mwi-upgrade-cost-summary>div>span{min-width:0;white-space:normal;overflow-wrap:anywhere}
         #mwi-credit-optimizer .mwi-upgrade-cost-note{flex:0 1 auto}
         #mwi-credit-optimizer .mwi-material-list{display:grid;grid-template-columns:minmax(0,1fr);gap:7px;margin-top:7px}
         #mwi-credit-optimizer .mwi-material-row{display:grid;grid-template-columns:minmax(125px,1.05fr) 62px 58px minmax(280px,1.8fr);align-items:center;gap:5px;padding:6px 7px;box-shadow:none}
@@ -16999,11 +17068,13 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     }
 
     function itemNameForMaterial(itemHrid) {
-      const details = Array.isArray(state.itemDetails)
-        ? state.itemDetails.map((detail) => [detail && (detail.itemHrid || detail.hrid), detail])
-        : Object.entries(state.itemDetails || {});
-      const detail = details.find(([hrid]) => hrid === itemHrid);
-      return resolveItemName(itemHrid, detail && detail[1] && detail[1].name);
+      const details = state.itemDetails;
+      const detail = Array.isArray(details)
+        ? details.find((item) => item && (item.itemHrid || item.hrid) === itemHrid)
+        : details && Object.hasOwn(details, itemHrid)
+          ? details[itemHrid]
+          : null;
+      return resolveItemName(itemHrid, detail && detail.name);
     }
 
     function materialOrder(left, right) {
@@ -21096,6 +21167,13 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
   const escapeHtml = domApi.escapeHtml;
   const itemHridFromIcon = domApi.itemHridFromIcon;
   const enhancementLevelFromIcon = domApi.enhancementLevelFromIcon;
+  const marketStorageTask = schedulerApi.createDebouncedTask({
+    task: () => pluginStorage.persistLiveMarketData(state.marketLiveData, state.marketLiveRevision),
+    delay: 250,
+    maxWait: 2000,
+    setTimer: window.setTimeout.bind(window),
+    clearTimer: window.clearTimeout.bind(window)
+  });
   const guildTokenBudgetRefreshTask = schedulerApi.createDebouncedTask({
     task: (panel) => refreshGuildUpgrade(panel),
     delay: 80,
@@ -21173,7 +21251,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
     return pluginStorage.persistPluginUiState(state);
   }
   function persistLiveMarketData() {
-    pluginStorage.persistLiveMarketData(state.marketLiveData, state.marketLiveRevision);
+    marketStorageTask.schedule();
   }
   function setPriceReference(reference) {
     if (!PRICE_REFERENCES[reference]) return;
@@ -21817,10 +21895,17 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       scheduleGuildExchangeAdvisor();
   }
 
+  function flushMarketStorage() {
+    if (document.hidden) marketStorageTask.flush();
+  }
+
   function disposeRuntime(event) {
+    marketStorageTask.flush();
     // A cached page resumes with its live runtime; dispose only on a real exit.
     if (event?.persisted) return;
     window.removeEventListener("pagehide", disposeRuntime);
+    document.removeEventListener("visibilitychange", flushMarketStorage);
+    marketStorageTask.dispose();
     storageTransferView.dispose();
     disposeUpgradePlanning?.();
     trialHistoryView.dispose();
@@ -21856,6 +21941,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
   document.addEventListener("input", exchangeModalInteractionHandler, true);
   document.addEventListener("click", exchangeModalInteractionHandler, true);
   window.addEventListener("pagehide", disposeRuntime);
+  document.addEventListener("visibilitychange", flushMarketStorage);
   if (document.body) startGuildExchangeAdvisor();
   else document.addEventListener("DOMContentLoaded", startGuildExchangeAdvisor, { once: true });
   sidebarController.start();

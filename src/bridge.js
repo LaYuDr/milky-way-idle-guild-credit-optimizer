@@ -631,14 +631,19 @@
   let lastMarketDomSignature = "";
   let marketDomScanScheduled = false;
   let marketDomObserver = null;
+  let marketDomDirty = true;
+  const guildPointSubtrees = new Set();
+  const guildPointNodes = new Set();
+  const MARKET_DOM_SELECTOR = '[class*="MarketplacePanel_"]';
 
-  function currentWeekGuildPointsFromDom(documentRef) {
-    if (!documentRef || typeof documentRef.querySelectorAll !== "function") return null;
+  function currentWeekGuildPointsFromDom(root, descendants = true) {
+    if (!root) return null;
     const patterns = [
       /^本周公会点数\s*[:：]\s*([\d,]+)$/,
       /^(?:Guild Points This Week|This Week(?:'s)? Guild Points)\s*[:：]\s*([\d,]+)$/i
     ];
-    for (const element of documentRef.querySelectorAll("div, span, p")) {
+    const elements = descendants && root.querySelectorAll ? root.querySelectorAll("div, span, p") : [];
+    for (const element of [root, ...elements]) {
       const text = String(element && element.textContent ? element.textContent : "")
         .replace(/\s+/g, " ")
         .trim();
@@ -656,7 +661,7 @@
   function scanMarketDom() {
     marketDomScanScheduled = false;
     let changed = false;
-    if (marketDomApi && typeof marketDomApi.readMarketDomSnapshot === "function") {
+    if (marketDomDirty && marketDomApi && typeof marketDomApi.readMarketDomSnapshot === "function") {
       const snapshot = marketDomApi.readMarketDomSnapshot(window.document);
       if (snapshot && snapshot.signature !== lastMarketDomSignature) {
         const message = marketDomApi.createMarketMessage(snapshot);
@@ -668,7 +673,27 @@
         }
       }
     }
-    const currentWeekPoints = currentWeekGuildPointsFromDom(window.document);
+    marketDomDirty = false;
+    let currentWeekPoints = null;
+    // Initial discovery scans once. Later mutations inspect only inserted
+    // subtrees and changed text/ancestors, never every div on an unrelated click.
+    for (const root of guildPointSubtrees) {
+      if (root.isConnected === false) continue;
+      let parent = root.parentNode;
+      while (parent && !guildPointSubtrees.has(parent)) parent = parent.parentNode;
+      if (parent) continue;
+      currentWeekPoints = currentWeekGuildPointsFromDom(root);
+      if (currentWeekPoints !== null) break;
+    }
+    if (currentWeekPoints === null) {
+      for (const node of guildPointNodes) {
+        if (node.isConnected === false) continue;
+        currentWeekPoints = currentWeekGuildPointsFromDom(node, false);
+        if (currentWeekPoints !== null) break;
+      }
+    }
+    guildPointSubtrees.clear();
+    guildPointNodes.clear();
     if (currentWeekPoints !== null && currentWeekPoints !== bridge.guildCurrentWeekPoints) {
       bridge.guildCurrentWeekPoints = currentWeekPoints;
       if (bridge.guildPointSummary) bridge.guildPointSummary = { ...bridge.guildPointSummary, currentWeekPoints };
@@ -686,16 +711,35 @@
     schedule(scanMarketDom, 40);
   }
 
+  function collectDomChanges(records) {
+    for (const record of records) {
+      let element = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (element?.closest?.(MARKET_DOM_SELECTOR)) marketDomDirty = true;
+      // Include parents for labels and values split across adjacent spans.
+      for (let depth = 0; element && depth < 3; depth += 1, element = element.parentElement) {
+        if (element === window.document.body || element === window.document.documentElement) break;
+        guildPointNodes.add(element);
+      }
+      for (const node of record.addedNodes || []) {
+        if (node.nodeType !== 1) continue;
+        guildPointSubtrees.add(node);
+        if (node.matches?.(MARKET_DOM_SELECTOR) || node.querySelector?.(MARKET_DOM_SELECTOR)) marketDomDirty = true;
+      }
+    }
+    if (marketDomDirty || guildPointNodes.size || guildPointSubtrees.size) scheduleMarketDomScan();
+  }
+
   function installMarketDomObserver() {
     if (marketDomObserver || !window.document) return false;
     const root = window.document.documentElement;
     const Observer = window.MutationObserver || (typeof MutationObserver === "function" ? MutationObserver : null);
     if (!root || typeof Observer !== "function") return false;
-    marketDomObserver = new Observer(scheduleMarketDomScan);
+    marketDomObserver = new Observer(collectDomChanges);
     marketDomObserver.observe(root, { subtree: true, childList: true, characterData: true });
     bridge.marketDomObserverActive = true;
     diagnostics.domObserverActive = true;
     publishBridgeDiagnostics();
+    guildPointSubtrees.add(window.document);
     scheduleMarketDomScan();
     return true;
   }

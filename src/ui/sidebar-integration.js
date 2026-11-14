@@ -105,11 +105,10 @@
       restoreFocusWrites();
     }
 
-    function processMutations(records) {
-      if (destroyed) return;
-      if (state.creditTab?.dataset.mwiCreditSuperseded === "true") return onChange();
-      if (!integration || !state.creditTab?.isConnected || !state.panel?.isConnected) return onChange();
-      const relevant = records.some(({ target }) => {
+    function needsReconcile(records) {
+      if (state.creditTab?.dataset.mwiCreditSuperseded === "true") return true;
+      if (!integration || !state.creditTab?.isConnected || !state.panel?.isConnected) return true;
+      return records.some(({ target }) => {
         const element = target.nodeType === 1 ? target : target.parentElement;
         return (
           element === integration.panelHost ||
@@ -120,7 +119,11 @@
           element?.contains(integration.tabBar)
         );
       });
-      if (!relevant) return;
+    }
+
+    function processMutations() {
+      if (state.creditTab?.dataset.mwiCreditSuperseded === "true") return onChange();
+      if (!integration || !state.creditTab?.isConnected || !state.panel?.isConnected) return onChange();
       const others = Array.from(integration.tabBar.children).some(
         (tab) => tab !== state.creditTab && !tab.hidden && isSelected(tab)
       );
@@ -130,11 +133,11 @@
 
     let reconciling = false;
     function mutations(records) {
-      if (destroyed) return;
+      if (destroyed || !needsReconcile(records)) return;
       observer.disconnect();
       reconciling = true;
       try {
-        processMutations(records);
+        processMutations();
       } finally {
         reconciling = false;
         observedRoot = null;

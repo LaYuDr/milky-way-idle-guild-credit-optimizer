@@ -373,31 +373,36 @@
       }
       root.addEventListener("click", click);
       settings.set(host, binding);
+      return true;
     }
-    function discover(nodes) {
+    function discover(nodes, initial = false) {
       if (disposed) return;
+      let changed = initial;
       for (const [host, binding] of settings) {
         if (!host.isConnected) {
           binding.dispose();
           settings.delete(host);
+          changed = true;
         }
       }
       for (const node of nodes) {
-        if (node.matches?.(selector)) mountSettings(node);
-        for (const host of node.querySelectorAll?.(selector) || []) mountSettings(host);
+        if (node.matches?.(selector) && mountSettings(node)) changed = true;
+        for (const host of node.querySelectorAll?.(selector) || []) {
+          if (mountSettings(host)) changed = true;
+        }
       }
-      update();
+      if (changed) update();
     }
     function update() {
       if (disposed) return;
       try {
         const on = gm.getValue(`${client.key}_consent`, config.defaultEnabled === true) === true;
         for (const binding of settings.values()) binding.render(on);
-        if (timer !== null) {
+        if ((!on || suspended) && timer !== null) {
           env.clearInterval(timer);
           timer = null;
         }
-        if (on && !suspended) timer = env.setInterval(report, 15 * 60000);
+        if (on && !suspended && timer === null) timer = env.setInterval(report, 15 * 60000);
         if (!on) cancelPending();
       } catch (_) {
         cancelPending();
@@ -470,7 +475,7 @@
           subtree: true
         });
       }
-      discover([env.document]);
+      discover([env.document], true);
       report();
     } catch (_) {
       dispose();

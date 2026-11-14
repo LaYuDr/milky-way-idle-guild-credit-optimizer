@@ -6,25 +6,34 @@
   "use strict";
 
   function createDebouncedTask(options) {
-    const { task, delay = 0, setTimer = setTimeout, clearTimer = clearTimeout } = options;
+    const { task, delay = 0, maxWait = 0, setTimer = setTimeout, clearTimer = clearTimeout } = options;
     let timer = null;
+    let deadline = null;
     let latestArgs = [];
     let disposed = false;
 
     function cancel() {
-      if (timer === null) return;
-      clearTimer(timer);
+      if (timer !== null) clearTimer(timer);
+      if (deadline !== null) clearTimer(deadline);
       timer = null;
+      deadline = null;
+      latestArgs = [];
+    }
+
+    function flush() {
+      if (disposed || timer === null) return false;
+      const args = latestArgs;
+      cancel();
+      task(...args);
+      return true;
     }
 
     function schedule(...args) {
       if (disposed) return false;
       latestArgs = args;
-      cancel();
-      timer = setTimer(() => {
-        timer = null;
-        task(...latestArgs);
-      }, delay);
+      if (timer !== null) clearTimer(timer);
+      timer = setTimer(flush, delay);
+      if (maxWait > 0 && deadline === null) deadline = setTimer(flush, maxWait);
       return true;
     }
 
@@ -37,6 +46,7 @@
     return {
       schedule,
       cancel,
+      flush,
       dispose,
       pending: () => timer !== null,
       disposed: () => disposed

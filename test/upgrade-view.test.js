@@ -19,7 +19,7 @@ function entry(hrid, shrineHrid, isCombat) {
   };
 }
 
-function createFixture() {
+function createFixture(options = {}) {
   const entries = [
     entry("/guild_buffs/tempo_life", "/guild_shrines/tempo", false),
     entry("/guild_buffs/spirit_life", "/guild_shrines/spirit", false),
@@ -48,7 +48,7 @@ function createFixture() {
     t,
     ui: () => ({ locale: "zh-CN" }),
     escapeHtml: String,
-    resolveItemName: String,
+    resolveItemName: options.resolveItemName || String,
     simpleItemName: String,
     titleCase: String,
     formatNumber: String,
@@ -174,4 +174,35 @@ test("手动添加默认折叠并保留已有计划的展开状态", () => {
   view.ensureGuildUpgradePlans(entries);
   assert.equal(state.upgradePlans[0].collapsed, false);
   assert.equal(state.upgradePlans[1].collapsed, true);
+});
+
+test("material name lookup reads keyed details without enumerating the catalog and sees updates", () => {
+  const { view, state } = createFixture({ resolveItemName: (hrid, fallback) => fallback || hrid });
+  let enumerations = 0;
+  const catalog = { "/items/apple": { name: "Apple" } };
+  state.itemDetails = new Proxy(catalog, {
+    ownKeys(target) {
+      enumerations++;
+      return Reflect.ownKeys(target);
+    }
+  });
+  assert.equal(view.itemNameForMaterial("/items/apple"), "Apple");
+  catalog["/items/apple"].name = "苹果";
+  assert.equal(view.itemNameForMaterial("/items/apple"), "苹果");
+  assert.equal(view.itemNameForMaterial("/items/missing"), "/items/missing");
+  assert.equal(view.itemNameForMaterial("toString"), "toString");
+  assert.equal(enumerations, 0);
+  state.itemDetails = { "/items/apple": { name: "Replacement" } };
+  assert.equal(view.itemNameForMaterial("/items/apple"), "Replacement");
+});
+
+test("material names retain array order, alternate hrid and missing-data fallbacks", () => {
+  const { view, state } = createFixture({ resolveItemName: (hrid, fallback) => fallback || hrid });
+  state.itemDetails = [null, { hrid: "/items/apple", name: "First" }, { itemHrid: "/items/apple", name: "Second" }];
+  assert.equal(view.itemNameForMaterial("/items/apple"), "First");
+  state.itemDetails[1].name = "Updated";
+  assert.equal(view.itemNameForMaterial("/items/apple"), "Updated");
+  assert.equal(view.itemNameForMaterial("/items/missing"), "/items/missing");
+  state.itemDetails = null;
+  assert.equal(view.itemNameForMaterial("/items/apple"), "/items/apple");
 });
