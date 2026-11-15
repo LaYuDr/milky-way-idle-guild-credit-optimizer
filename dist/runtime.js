@@ -1,5 +1,5 @@
 // MWI_GUILD_CREDIT_RUNTIME
-window.MwiGuildCreditVersion = "1.2.80";
+window.MwiGuildCreditVersion = "1.2.81";
 
 // SOURCE: src/vendor/lz-string.js
 /*

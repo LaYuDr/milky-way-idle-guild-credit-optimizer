@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.81] - 2026-11-15
+
+### Changed
+
+- 统一脚本简介的句式与功能用词，功能保持不变。
+
 ## [1.2.80] - 2026-11-14
 
 ### Changed

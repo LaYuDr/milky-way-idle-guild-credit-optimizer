@@ -1,8 +1,8 @@
 {
   "name": "milky-way-idle-guild-assistant",
-  "version": "1.2.80",
+  "version": "1.2.81",
   "private": true,
-  "description": "Read-only guild assistant for Milky Way Idle: credit exchanges, shrine upgrades, construction planning, and trial history",
+  "description": "银河奶牛公会助手：比较信用点兑换成本，规划神龛升级与公会建设，保存历史试炼统计。",
   "scripts": {
     "build": "node tools/build.js",
     "format": "prettier --write .",

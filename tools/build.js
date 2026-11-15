@@ -67,8 +67,8 @@ const header = `// ==UserScript==
 // @homepageURL  https://github.com/LaYuDr/milky-way-idle-guild-credit-optimizer
 // @updateURL    ${updateUrl}
 // @downloadURL  ${downloadUrl}
-// @description  银河奶牛公会助手：比较信用点兑换成本、规划神龛升级与公会建设、保存历史试炼统计。
-// @description:en Read-only guild assistant for credit exchange comparisons, shrine and construction planning, and trial history.
+// @description  银河奶牛公会助手：比较信用点兑换成本，规划神龛升级与公会建设，保存历史试炼统计。
+// @description:en Milky Way Idle Guild Assistant: compare credit exchange costs, plan shrine upgrades and guild construction, and save trial statistics.
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
 ${usageBuild.metadata}// @grant        GM_addElement

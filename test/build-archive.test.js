@@ -80,7 +80,7 @@ test("构建只在正式发布时创建不可变历史归档", (context) => {
   assert.doesNotMatch(loader, /^\/\/ @(?:updateURL|downloadURL)\s+/m);
   assert.match(
     currentBundle,
-    /^\/\/ @description:en\s+Read-only guild assistant for credit exchange comparisons, shrine and construction planning, and trial history\.$/m
+    /^\/\/ @description:en\s+Milky Way Idle Guild Assistant: compare credit exchange costs, plan shrine upgrades and guild construction, and save trial statistics\.$/m
   );
 
   const firstReleaseBuild = runBuild(root, true);
