@@ -67,8 +67,16 @@
         item.setAttribute("aria-selected", String(option.selected));
         item.setAttribute("aria-disabled", String(option.disabled || group?.disabled || false));
         item.setAttribute("aria-labelledby", `${item.id}-name`);
-        if (details.description || details.reason) item.setAttribute("aria-describedby", `${item.id}-description`);
-        item.innerHTML = `${details.icon ? `<span class="mwi-shrine-picker-icon" aria-hidden="true">${details.icon}</span>` : ""}<span class="mwi-shrine-picker-copy"><span id="${item.id}-name">${escapeHtml(option.textContent)}</span>${details.description || details.reason ? `<small id="${item.id}-description">${escapeHtml([details.description, details.reason].filter(Boolean).join(" · "))}</small>` : ""}</span><span class="mwi-shrine-picker-check">${option.selected ? check : ""}</span>`;
+        const descriptions = [];
+        const description = [details.description, details.reason].filter(Boolean).join(" · ");
+        if (description) descriptions.push(`${item.id}-description`);
+        if (details.tokenCost !== undefined) descriptions.push(`${item.id}-token-cost`);
+        if (descriptions.length) item.setAttribute("aria-describedby", descriptions.join(" "));
+        const tokenCost =
+          details.tokenCost === undefined
+            ? ""
+            : `<span class="mwi-shrine-picker-token-cost" id="${item.id}-token-cost"><strong>${escapeHtml(details.tokenCost)}</strong><small>${escapeHtml(details.tokenCostLabel)}</small></span>`;
+        item.innerHTML = `${details.icon ? `<span class="mwi-shrine-picker-icon" aria-hidden="true">${details.icon}</span>` : ""}<span class="mwi-shrine-picker-copy"><span id="${item.id}-name">${escapeHtml(option.textContent)}</span>${description ? `<small id="${item.id}-description">${escapeHtml(description)}</small>` : ""}</span>${tokenCost}<span class="mwi-shrine-picker-check">${option.selected ? check : ""}</span>`;
         groupNode.append(item);
       });
       doc.body.append(popup);

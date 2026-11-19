@@ -372,6 +372,29 @@ test("正式消息桥接被动接收统计，并在界面尚未启动时保留�
   assert.equal(bridge.pendingTrialSnapshots.length, 1);
 });
 
+test("重复名册不唤醒试炼历史，报名、等级、成员身份和跨周证据仍更新", () => {
+  const week = Date.parse("2026-11-13T00:00:00Z");
+  const member = { name: "A", joinTime: week - 1000, signedUpSkillingTrialHrid: "/guild_skilling/milking" };
+  const message = {
+    type: "guild_characters_updated",
+    guild: { id: 7, currentWeekStartAt: week },
+    guildCharacterMap: { a: member, b: { name: "B" } },
+    guildTrialSignupLevelMap: { a: { skillingTrialLevel: 12 } }
+  };
+  const before = api.updateContext({}, message, week);
+  const check = (changes, time = week + 1000) =>
+    api.trialContextChanged(before, api.updateContext(before, { ...structuredClone(message), ...changes }, time));
+  assert.equal(check({ guildCharacterMap: { b: { name: "B" }, a: { ...member, lastOnline: week } } }), false);
+  assert.equal(check({}, week + 7 * 86400000), true);
+  assert.equal(check({ guildCharacterMap: { b: { name: "B" } } }), true);
+  for (const change of [{ name: "Changed" }, { joinTime: week }, { signedUpSkillingTrialHrid: "other" }])
+    assert.equal(check({ guildCharacterMap: { ...message.guildCharacterMap, a: { ...member, ...change } } }), true);
+  assert.equal(check({ guildTrialSignupLevelMap: {} }), true);
+  const record = { schemaVersion: 1, guildId: "7", membershipEvidence: before.membershipEvidence };
+  assert.equal(api.withMembershipEvidence(record, api.updateContext(before, message, week + 1000)), record);
+  assert.notEqual(api.withMembershipEvidence(record, api.updateContext(before, message, week + 7 * 86400000)), record);
+});
+
 function manualFixture() {
   return {
     schemaVersion: 2,

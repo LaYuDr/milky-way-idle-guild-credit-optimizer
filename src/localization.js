@@ -36,6 +36,7 @@
       shrineNoMaterials: "无需材料",
       shrineAlreadyPlanned: "已在其他计划中",
       shrineMaxed: "已达最高等级",
+      shrineNextLevelTokenCost: "升一级 · 公会代币",
       shrineGain: "增量 {value}",
       shrineRemoveNamed: "移除{shrine}计划",
       shrineLevelStatus: "个人已购 {current} 级 · 公会上限 {cap} 级",
@@ -671,7 +672,7 @@
       cachePaused: "预览或校验期间暂时暂停本页保存。请先完成或取消本次操作，再修改插件其他设置。",
       cacheScope: "范围：当前网站内，本插件所有角色的设置、神龛与建设计划、试炼历史、市场与名称缓存、恢复前原值备份。",
       cacheBoundary:
-        "不处理游戏账号、其他插件数据或脚本管理器中的使用统计设置。请先关闭其他游戏标签页；清空或导入后刷新页面，当前游戏数据可能重新生成部分缓存。",
+        "不处理游戏账号、其他插件数据或脚本管理器中的数据。请先关闭其他游戏标签页；清空或导入后刷新页面，当前游戏数据可能重新生成部分缓存。",
       cacheExport: "只导出全部数据",
       cacheExportClear: "导出并清空全部缓存",
       cacheImport: "导入本插件全部数据备份（JSON，最大 64 MB）",
@@ -893,6 +894,7 @@
       shrineNoMaterials: "No materials required",
       shrineAlreadyPlanned: "Already in another plan",
       shrineMaxed: "Maximum level reached",
+      shrineNextLevelTokenCost: "Next level · guild tokens",
       shrineGain: "Gain {value}",
       shrineRemoveNamed: "Remove {shrine} plan",
       shrineLevelStatus: "Purchased Lv. {current} · Guild cap {cap}",
@@ -1562,7 +1564,7 @@
       cacheScope:
         "Scope: this plugin’s settings, shrine and construction plans, trial history, market and name caches, and pre-recovery backups for every character on this website.",
       cacheBoundary:
-        "Game accounts, other plugins, and usage settings in the userscript manager are excluded. Close other game tabs first. Reload after clearing or importing; current game data may regenerate some caches.",
+        "Game accounts, other plugins, and data in the userscript manager are excluded. Close other game tabs first. Reload after clearing or importing; current game data may regenerate some caches.",
       cacheExport: "Export all data only",
       cacheExportClear: "Export and clear all local data",
       cacheImport: "Import a full plugin backup (JSON, up to 64 MB)",

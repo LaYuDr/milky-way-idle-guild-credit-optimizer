@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.82] - 2026-11-19
+
+### Changed
+
+- 移除安装、日活与关闭统计及追踪声明；神龛选择列表显示升一级所需代币；减少重复名册触发的试炼刷新；优化开发服务构建缓存并增加启动入口。
+
 ## [1.2.81] - 2026-11-15
 
 ### Changed

@@ -30,7 +30,6 @@ test("构建只在正式发布时创建不可变历史归档", (context) => {
   fs.copyFileSync(path.join(projectRoot, "package.json"), path.join(root, "package.json"));
   fs.cpSync(path.join(projectRoot, "src"), path.join(root, "src"), { recursive: true });
   fs.copyFileSync(path.join(projectRoot, "tools", "build.js"), path.join(root, "tools", "build.js"));
-  fs.copyFileSync(path.join(projectRoot, "tools", "usage-build.js"), path.join(root, "tools", "usage-build.js"));
   for (const file of ["runtime-sources.js", "harness-build.js"]) {
     fs.copyFileSync(path.join(projectRoot, "tools", file), path.join(root, "tools", file));
   }
@@ -57,7 +56,10 @@ test("构建只在正式发布时创建不可变历史归档", (context) => {
   assert.deepEqual(field("license"), ["MIT"]);
   assert.deepEqual(field("sandbox"), ["raw"]);
   assert.deepEqual(field("match"), ["https://www.milkywayidle.com/*", "https://www.milkywayidlecn.com/*"]);
-  for (const grant of ["GM_addElement", "unsafeWindow"]) assert.ok(field("grant").includes(grant));
+  assert.deepEqual(field("grant"), ["GM_addElement", "unsafeWindow"]);
+  assert.deepEqual(field("connect"), []);
+  assert.deepEqual(field("antifeature"), []);
+  assert.doesNotMatch(currentBundle, /LAYU_USAGE|layu_usage_|data-layu-usage-settings|ukpyedhl\.cn-hk1\.rainapp\.top/);
   assert.deepEqual(field("homepageURL"), ["https://github.com/LaYuDr/milky-way-idle-guild-credit-optimizer"]);
   const runtime = fs.readFileSync(path.join(root, "dist/runtime.js"), "utf8");
   const bundledModules = [...runtime.matchAll(/^\/\/ SOURCE: (.+)$/gm)].map((match) => match[1]);

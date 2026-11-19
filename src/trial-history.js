@@ -23,7 +23,10 @@
     if (Object.hasOwn(message, "guild")) {
       const guild = message.guild;
       const changed = String(guild?.id || "") !== String(previous.guild?.id || "");
-      const weekChanged = timestamp(guild?.currentWeekStartAt) !== timestamp(previous.guild?.currentWeekStartAt);
+      const weekChanged = !Object.is(
+        timestamp(guild?.currentWeekStartAt),
+        timestamp(previous.guild?.currentWeekStartAt)
+      );
       next = {
         ...next,
         guild,
@@ -84,6 +87,51 @@
       };
     }
     return next;
+  }
+
+  // Keep the complete latest payload for future captures. Only changes that can
+  // affect trial history should wake its synchronous storage and rendering path.
+  function sameMemberFields(before, after, fields) {
+    if (before === after) return true;
+    if (!before || !after) return false;
+    const ids = Object.keys(before);
+    return (
+      ids.length === Object.keys(after).length &&
+      ids.every((id) => Object.hasOwn(after, id) && fields.every((field) => before[id]?.[field] === after[id]?.[field]))
+    );
+  }
+
+  function sameEvidencePeriod(left, right) {
+    return (
+      left?.characterId === right.characterId &&
+      left.joinedAt === right.joinedAt &&
+      left.name === right.name &&
+      weekNumber(left.observedAt) === weekNumber(right.observedAt)
+    );
+  }
+
+  function trialContextChanged(before, after) {
+    if (before === after) return false;
+    const sameData = (left, right) => left === right || contentSignature(left) === contentSignature(right);
+    if (
+      !sameData(before.guild, after.guild) ||
+      !sameData(before.weeklyTrialSet, after.weeklyTrialSet) ||
+      !sameMemberFields(before.roster, after.roster, ["name"]) ||
+      !sameMemberFields(before.signups, after.signups, [
+        "signedUpSkillingTrialHrid",
+        "signedUpCombatTrialHrid",
+        "signupWeekStartAt"
+      ]) ||
+      !sameMemberFields(before.signupLevels, after.signupLevels, ["skillingTrialLevel", "combatLevel"])
+    )
+      return true;
+    if (before.membershipEvidence === after.membershipEvidence) return false;
+    const previous = new Map((before.membershipEvidence || []).map((entry) => [entry.characterId, entry]));
+    const entries = after.membershipEvidence || [];
+    return (
+      previous.size !== entries.length ||
+      entries.some((entry) => !sameEvidencePeriod(previous.get(entry.characterId), entry))
+    );
   }
 
   function timestamp(value) {
@@ -171,7 +219,9 @@
         ? Object.fromEntries(["skilling", "combat"].map((kind) => [kind, Object.keys(trials[kind].parties)]))
         : record.weekTrials;
     const evidenceChanged =
-      evidence.length > 0 && JSON.stringify(evidence) !== JSON.stringify(record.membershipEvidence);
+      evidence.length > 0 &&
+      (evidence.length !== record.membershipEvidence?.length ||
+        evidence.some((entry, index) => !sameEvidencePeriod(record.membershipEvidence[index], entry)));
     if (!evidenceChanged && weekTrials === record.weekTrials) return record;
     return {
       ...record,
@@ -1150,6 +1200,7 @@
     withMembershipEvidence,
     mergeMembershipEvidence,
     updateContext,
+    trialContextChanged,
     completedSnapshots,
     nextTierProgress,
     withSavedProgress,

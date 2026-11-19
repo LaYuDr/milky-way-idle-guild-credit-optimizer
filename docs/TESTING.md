@@ -97,8 +97,7 @@ Prettier so immutable or third-party content is never mechanically rewritten.
 
 List every registered suite with `npm run test:browser -- --list`.
 Use `npm run test:browser -- --suite <names>` for the affected full matrices.
-`--suite all` includes the 17 harness suites plus `usage`
-and `persistence`. Independent suites keep their fixed matrices and reject
+`--suite all` includes the 17 harness suites plus `persistence`. Independent suites keep their fixed matrices and reject
 width/locale filters rather than silently ignoring them. `--channel chrome`
 selects the same browser for every suite; the default is bundled Chromium.
 
@@ -109,7 +108,7 @@ selects the same browser for every suite; the default is bundled Chromium.
 | Credit/shrine planning or native form guidance | `credit,shrine-upgrade,upgrade-empty,market-filter,token-guide,layout,plan-stability` |
 | Construction                                   | `construction,construction-snapshot`                                                  |
 | Trial display/import/ranking                   | `trials` and `persistence` when saved navigation changes                              |
-| Settings/full local backup                     | `settings,storage-transfer`; `usage` when statistics controls change                  |
+| Settings/full local backup                     | `settings,storage-transfer`                                                           |
 | Storage codec or saved view behavior           | `storage-transfer,persistence` plus the affected feature                              |
 
 Feature-specific requirements in the linked guides still apply. The cross-project
@@ -169,7 +168,7 @@ eight credit sections, five best rows from six eligible items, icons, English co
 price-driven reordering, saved view restoration and live-price cache restoration.
 `runtime-contracts` and `plan-stability` each cover widths 320/900 in Chinese/English.
 `token-guide` now runs both languages at width 420. The full harness matrix has 131
-cases; independent labyrinth, usage and persistence suites add 22.
+cases; the independent persistence suite adds four.
 
 ## Source-assertion replacement map
 

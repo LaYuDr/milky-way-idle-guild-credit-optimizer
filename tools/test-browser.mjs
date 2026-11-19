@@ -5,7 +5,6 @@ import { SUITES, auditPlan } from "./browser-audit.mjs";
 import { runSteps } from "./check.mjs";
 
 export const EXTRA_SUITES = {
-  usage: "tools/browser-usage.mjs",
   persistence: "tools/persistence-audit.mjs"
 };
 
@@ -29,10 +28,6 @@ export function browserPlan(argv) {
   const command = process.execPath;
   const steps = [];
   if (matrix.length) steps.push({ name: "matrix", command, args: ["tools/browser-audit.mjs", ...matrixArgs] });
-  // The usage fixture reads the installable bundle, so always rebuild it first.
-  if (extras.includes("usage") && !matrix.length) {
-    steps.push({ name: "build", command, args: ["tools/build.js"], env: { MWI_ARCHIVE_RELEASE: "0" } });
-  }
   for (const name of extras) {
     steps.push({ name, command, args: [EXTRA_SUITES[name]], env: { MWI_BROWSER_CHANNEL: validated.channel } });
   }

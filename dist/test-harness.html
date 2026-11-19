@@ -1242,6 +1242,31 @@ async function runShrineUpgradeAudit() {
   checks.customGroups = popup().querySelectorAll('[role="group"]').length === 2;
   checks.choiceDescriptions = Boolean(popup().querySelector(".mwi-shrine-picker-copy small"));
   checks.selectedIndicator = Boolean(popup().querySelector('[aria-selected="true"] .mwi-shrine-picker-check svg'));
+  const selectedTokenCost = () =>
+    popup().querySelector('[aria-selected="true"] .mwi-shrine-picker-token-cost strong')?.textContent;
+  const nativeShrineOptions = row().querySelector('[data-role="plan-buff"]').options;
+  const expectedTokenCosts = {
+    "/guild_buffs/tempo_life": "2,000",
+    "/guild_buffs/spirit_life": "1,000",
+    "/guild_buffs/tempo_combat": "1,350",
+    "/guild_buffs/spirit_combat": "850"
+  };
+  const shrineOptions = [...popup().querySelectorAll('[role="option"]')];
+  checks.nextLevelTokenCosts =
+    shrineOptions.length === Object.keys(expectedTokenCosts).length &&
+    shrineOptions.every(
+      (option) =>
+        option.querySelector(".mwi-shrine-picker-token-cost strong")?.textContent ===
+        expectedTokenCosts[nativeShrineOptions[Number(option.dataset.optionIndex)].value]
+    );
+  checks.tokenCostFitsAndIsDescribed = [...popup().querySelectorAll(".mwi-shrine-picker-token-cost")].every((cost) => {
+    const option = cost.closest('[role="option"]');
+    return (
+      option.getAttribute("aria-describedby").split(" ").includes(cost.id) &&
+      cost.getBoundingClientRect().right <= option.getBoundingClientRect().right &&
+      cost.scrollWidth <= cost.clientWidth + 1
+    );
+  });
   const bounds = popup().getBoundingClientRect();
   checks.popupWithinViewport =
     bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight;
@@ -1303,6 +1328,9 @@ async function runShrineUpgradeAudit() {
   checks.firstStepCost = row().querySelector('[data-shrine-step="1"]').textContent.includes("900");
   checks.secondStepEffect = row().querySelector('[data-shrine-step="2"]').textContent.includes("+0.8%");
   await change("plan-start", 1);
+  trigger("plan-buff").click();
+  checks.nextLevelTokenCostFollowsPlanStart = selectedTokenCost() === "1,660";
+  key(popup(), "Escape");
   checks.stepsRemainOpen = row().querySelector("details[data-shrine-steps]").open;
   checks.onlySelectedSteps =
     row().querySelectorAll("[data-shrine-step]").length === 1 && row().querySelector('[data-shrine-step="2"]') !== null;
@@ -3300,6 +3328,7 @@ const prepareSettingsAudit = async () => {
     }
   };
   report.checks = {
+    usageControlsRemoved: document.querySelector("[data-layu-usage-settings]") === null,
     ...helpChecks,
     shrineIconsAndEffectsVisible:
       opened.settings.shrineGameIconCount === 4 &&

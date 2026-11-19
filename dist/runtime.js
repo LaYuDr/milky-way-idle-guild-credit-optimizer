@@ -1,5 +1,5 @@
 // MWI_GUILD_CREDIT_RUNTIME
-window.MwiGuildCreditVersion = "1.2.81";
+window.MwiGuildCreditVersion = "1.2.82";
 
 // SOURCE: src/vendor/lz-string.js
 /*
@@ -1225,7 +1225,10 @@ window.MwiGuildCreditVersion = "1.2.81";
     if (Object.hasOwn(message, "guild")) {
       const guild = message.guild;
       const changed = String(guild?.id || "") !== String(previous.guild?.id || "");
-      const weekChanged = timestamp(guild?.currentWeekStartAt) !== timestamp(previous.guild?.currentWeekStartAt);
+      const weekChanged = !Object.is(
+        timestamp(guild?.currentWeekStartAt),
+        timestamp(previous.guild?.currentWeekStartAt)
+      );
       next = {
         ...next,
         guild,
@@ -1286,6 +1289,51 @@ window.MwiGuildCreditVersion = "1.2.81";
       };
     }
     return next;
+  }
+
+  // Keep the complete latest payload for future captures. Only changes that can
+  // affect trial history should wake its synchronous storage and rendering path.
+  function sameMemberFields(before, after, fields) {
+    if (before === after) return true;
+    if (!before || !after) return false;
+    const ids = Object.keys(before);
+    return (
+      ids.length === Object.keys(after).length &&
+      ids.every((id) => Object.hasOwn(after, id) && fields.every((field) => before[id]?.[field] === after[id]?.[field]))
+    );
+  }
+
+  function sameEvidencePeriod(left, right) {
+    return (
+      left?.characterId === right.characterId &&
+      left.joinedAt === right.joinedAt &&
+      left.name === right.name &&
+      weekNumber(left.observedAt) === weekNumber(right.observedAt)
+    );
+  }
+
+  function trialContextChanged(before, after) {
+    if (before === after) return false;
+    const sameData = (left, right) => left === right || contentSignature(left) === contentSignature(right);
+    if (
+      !sameData(before.guild, after.guild) ||
+      !sameData(before.weeklyTrialSet, after.weeklyTrialSet) ||
+      !sameMemberFields(before.roster, after.roster, ["name"]) ||
+      !sameMemberFields(before.signups, after.signups, [
+        "signedUpSkillingTrialHrid",
+        "signedUpCombatTrialHrid",
+        "signupWeekStartAt"
+      ]) ||
+      !sameMemberFields(before.signupLevels, after.signupLevels, ["skillingTrialLevel", "combatLevel"])
+    )
+      return true;
+    if (before.membershipEvidence === after.membershipEvidence) return false;
+    const previous = new Map((before.membershipEvidence || []).map((entry) => [entry.characterId, entry]));
+    const entries = after.membershipEvidence || [];
+    return (
+      previous.size !== entries.length ||
+      entries.some((entry) => !sameEvidencePeriod(previous.get(entry.characterId), entry))
+    );
   }
 
   function timestamp(value) {
@@ -1373,7 +1421,9 @@ window.MwiGuildCreditVersion = "1.2.81";
         ? Object.fromEntries(["skilling", "combat"].map((kind) => [kind, Object.keys(trials[kind].parties)]))
         : record.weekTrials;
     const evidenceChanged =
-      evidence.length > 0 && JSON.stringify(evidence) !== JSON.stringify(record.membershipEvidence);
+      evidence.length > 0 &&
+      (evidence.length !== record.membershipEvidence?.length ||
+        evidence.some((entry, index) => !sameEvidencePeriod(record.membershipEvidence[index], entry)));
     if (!evidenceChanged && weekTrials === record.weekTrials) return record;
     return {
       ...record,
@@ -2352,6 +2402,7 @@ window.MwiGuildCreditVersion = "1.2.81";
     withMembershipEvidence,
     mergeMembershipEvidence,
     updateContext,
+    trialContextChanged,
     completedSnapshots,
     nextTierProgress,
     withSavedProgress,
@@ -3279,13 +3330,10 @@ window.MwiGuildCreditVersion = "1.2.81";
         bridge.trialHistoryContext = trialApi.updateContext(bridge.trialHistoryContext, message);
         const snapshots = trialApi.completedSnapshots(bridge.trialHistoryContext, message);
         if (snapshots.length) bridge.pendingTrialSnapshots.push(...snapshots);
-        const membershipChanged =
-          previousContext.guild !== bridge.trialHistoryContext.guild ||
-          previousContext.weeklyTrialSet !== bridge.trialHistoryContext.weeklyTrialSet ||
-          previousContext.roster !== bridge.trialHistoryContext.roster ||
-          previousContext.signups !== bridge.trialHistoryContext.signups ||
-          previousContext.signupLevels !== bridge.trialHistoryContext.signupLevels;
-        if ((snapshots.length || membershipChanged) && typeof bridge.onTrialStatsUpdated === "function")
+        if (
+          typeof bridge.onTrialStatsUpdated === "function" &&
+          (snapshots.length || trialApi.trialContextChanged(previousContext, bridge.trialHistoryContext))
+        )
           bridge.onTrialStatsUpdated();
       }
     } catch (_) {
@@ -4487,6 +4535,7 @@ window.MwiGuildCreditVersion = "1.2.81";
       shrineNoMaterials: "无需材料",
       shrineAlreadyPlanned: "已在其他计划中",
       shrineMaxed: "已达最高等级",
+      shrineNextLevelTokenCost: "升一级 · 公会代币",
       shrineGain: "增量 {value}",
       shrineRemoveNamed: "移除{shrine}计划",
       shrineLevelStatus: "个人已购 {current} 级 · 公会上限 {cap} 级",
@@ -5122,7 +5171,7 @@ window.MwiGuildCreditVersion = "1.2.81";
       cachePaused: "预览或校验期间暂时暂停本页保存。请先完成或取消本次操作，再修改插件其他设置。",
       cacheScope: "范围：当前网站内，本插件所有角色的设置、神龛与建设计划、试炼历史、市场与名称缓存、恢复前原值备份。",
       cacheBoundary:
-        "不处理游戏账号、其他插件数据或脚本管理器中的使用统计设置。请先关闭其他游戏标签页；清空或导入后刷新页面，当前游戏数据可能重新生成部分缓存。",
+        "不处理游戏账号、其他插件数据或脚本管理器中的数据。请先关闭其他游戏标签页；清空或导入后刷新页面，当前游戏数据可能重新生成部分缓存。",
       cacheExport: "只导出全部数据",
       cacheExportClear: "导出并清空全部缓存",
       cacheImport: "导入本插件全部数据备份（JSON，最大 64 MB）",
@@ -5344,6 +5393,7 @@ window.MwiGuildCreditVersion = "1.2.81";
       shrineNoMaterials: "No materials required",
       shrineAlreadyPlanned: "Already in another plan",
       shrineMaxed: "Maximum level reached",
+      shrineNextLevelTokenCost: "Next level · guild tokens",
       shrineGain: "Gain {value}",
       shrineRemoveNamed: "Remove {shrine} plan",
       shrineLevelStatus: "Purchased Lv. {current} · Guild cap {cap}",
@@ -6013,7 +6063,7 @@ window.MwiGuildCreditVersion = "1.2.81";
       cacheScope:
         "Scope: this plugin’s settings, shrine and construction plans, trial history, market and name caches, and pre-recovery backups for every character on this website.",
       cacheBoundary:
-        "Game accounts, other plugins, and usage settings in the userscript manager are excluded. Close other game tabs first. Reload after clearing or importing; current game data may regenerate some caches.",
+        "Game accounts, other plugins, and data in the userscript manager are excluded. Close other game tabs first. Reload after clearing or importing; current game data may regenerate some caches.",
       cacheExport: "Export all data only",
       cacheExportClear: "Export and clear all local data",
       cacheImport: "Import a full plugin backup (JSON, up to 64 MB)",
@@ -12542,6 +12592,10 @@ window.MwiGuildCreditVersion = "1.2.81";
         .mwi-shrine-picker-popover [aria-selected="true"] .mwi-shrine-picker-copy>small{color:#d5f7ed}
         .mwi-shrine-picker-popover .mwi-shrine-picker-icon{display:flex;flex:0 0 28px;align-items:center;justify-content:center}
         .mwi-shrine-picker-popover .mwi-shrine-picker-icon :is(svg,img){width:28px;height:28px}
+        .mwi-shrine-picker-popover .mwi-shrine-picker-token-cost{flex:0 0 auto;max-width:42%;text-align:right;overflow-wrap:anywhere}
+        .mwi-shrine-picker-popover .mwi-shrine-picker-token-cost strong{display:block;font-weight:650}
+        .mwi-shrine-picker-popover .mwi-shrine-picker-token-cost small{display:block;color:#b7bfd4;font-size:11px}
+        .mwi-shrine-picker-popover [aria-selected="true"] .mwi-shrine-picker-token-cost small{color:#d5f7ed}
         .mwi-shrine-picker-popover .mwi-shrine-picker-check{display:flex;flex:0 0 16px;align-items:center;color:#91dfcb}
         @media(prefers-reduced-motion:reduce){#mwi-credit-optimizer .mwi-shrine-picker-trigger>svg{transition:none}}
 
@@ -16820,8 +16874,16 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
         item.setAttribute("aria-selected", String(option.selected));
         item.setAttribute("aria-disabled", String(option.disabled || group?.disabled || false));
         item.setAttribute("aria-labelledby", `${item.id}-name`);
-        if (details.description || details.reason) item.setAttribute("aria-describedby", `${item.id}-description`);
-        item.innerHTML = `${details.icon ? `<span class="mwi-shrine-picker-icon" aria-hidden="true">${details.icon}</span>` : ""}<span class="mwi-shrine-picker-copy"><span id="${item.id}-name">${escapeHtml(option.textContent)}</span>${details.description || details.reason ? `<small id="${item.id}-description">${escapeHtml([details.description, details.reason].filter(Boolean).join(" · "))}</small>` : ""}</span><span class="mwi-shrine-picker-check">${option.selected ? check : ""}</span>`;
+        const descriptions = [];
+        const description = [details.description, details.reason].filter(Boolean).join(" · ");
+        if (description) descriptions.push(`${item.id}-description`);
+        if (details.tokenCost !== undefined) descriptions.push(`${item.id}-token-cost`);
+        if (descriptions.length) item.setAttribute("aria-describedby", descriptions.join(" "));
+        const tokenCost =
+          details.tokenCost === undefined
+            ? ""
+            : `<span class="mwi-shrine-picker-token-cost" id="${item.id}-token-cost"><strong>${escapeHtml(details.tokenCost)}</strong><small>${escapeHtml(details.tokenCostLabel)}</small></span>`;
+        item.innerHTML = `${details.icon ? `<span class="mwi-shrine-picker-icon" aria-hidden="true">${details.icon}</span>` : ""}<span class="mwi-shrine-picker-copy"><span id="${item.id}-name">${escapeHtml(option.textContent)}</span>${description ? `<small id="${item.id}-description">${escapeHtml(description)}</small>` : ""}</span>${tokenCost}<span class="mwi-shrine-picker-check">${option.selected ? check : ""}</span>`;
         groupNode.append(item);
       });
       doc.body.append(popup);
@@ -17531,10 +17593,35 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
           if (select.dataset.role !== "plan-buff") return {};
           const candidate = entries.find((item) => item.hrid === option.value);
           if (!candidate) return {};
+          const start = option.selected
+            ? Number(select.closest("[data-plan-id]").querySelector('[data-role="plan-start"]').value)
+            : state.guildBuffLevels == null
+              ? null
+              : currentGuildBuffLevel(candidate);
+          let tokenCost;
+          if (start === null || start < candidate.maxLevel) {
+            const materials =
+              start === null ? null : core.aggregateGuildBuffLevelCosts(candidate.detail.levelCosts, start, start + 1);
+            const estimate =
+              materials?.status === "ok"
+                ? core.estimateGuildUpgradeCosts(
+                    materials.totals,
+                    {},
+                    {},
+                    {
+                      useGuildTokensForMissingCredits: true,
+                      guildTokenCreditConversions: GUILD_TOKEN_CREDIT_CONVERSIONS
+                    }
+                  )
+                : null;
+            tokenCost = estimate?.status === "ok" ? formatNumber(estimate.guildTokensRequired) : "—";
+          }
           return {
             icon: guildBuildingIconMarkup?.({ hrid: candidate.detail.shrineHrid }, sprite) || "",
             description: effects.summary(candidate.detail),
-            reason: option.disabled ? t(plannedHrids.has(candidate.hrid) ? "shrineAlreadyPlanned" : "shrineMaxed") : ""
+            reason: option.disabled ? t(plannedHrids.has(candidate.hrid) ? "shrineAlreadyPlanned" : "shrineMaxed") : "",
+            tokenCost,
+            tokenCostLabel: t("shrineNextLevelTokenCost")
           };
         },
         pickerSnapshot,
@@ -18420,7 +18507,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       <section class="mwi-settings-block" aria-labelledby="mwi-settings-interface-heading"><div class="mwi-settings-block-heading"><h4 id="mwi-settings-interface-heading">${escapeHtml(t("interfaceVisibility"))}</h4></div>
       <form class="mwi-settings-name" data-role="settings-sidebar-name-form"><label for="mwi-settings-sidebar-name">${escapeHtml(t("sidebarDisplayName"))}</label><div class="mwi-settings-name-controls"><input id="mwi-settings-sidebar-name" data-role="settings-sidebar-name" type="text" value="${escapeHtml(state.sidebarDisplayName || "")}" placeholder="${escapeHtml(t("sidebarCredit"))}" autocomplete="off"><button id="mwi-settings-sidebar-name-save" type="submit">${escapeHtml(t("sidebarNameSave"))}</button><button id="mwi-settings-sidebar-name-reset" type="button">${escapeHtml(t("sidebarNameReset"))}</button></div></form>
       <label class="mwi-settings-switch"><span class="mwi-settings-switch-copy"><strong>${escapeHtml(t("showConstructionView"))}</strong></span><input id="mwi-settings-show-construction" class="mwi-settings-switch-input" data-role="settings-show-construction" type="checkbox" role="switch"></label>
-      <label class="mwi-settings-switch"><span class="mwi-settings-switch-copy"><strong>${escapeHtml(t("showTrialHistoryView"))}</strong></span><input id="mwi-settings-show-trials" class="mwi-settings-switch-input" data-role="settings-show-trials" type="checkbox" role="switch"></label></section>${renderStorageTransfer()}<div data-layu-usage-settings="mwi_guild" lang="${escapeHtml(ui().locale)}"></div>${renderHelp()}`;
+      <label class="mwi-settings-switch"><span class="mwi-settings-switch-copy"><strong>${escapeHtml(t("showTrialHistoryView"))}</strong></span><input id="mwi-settings-show-trials" class="mwi-settings-switch-input" data-role="settings-show-trials" type="checkbox" role="switch"></label></section>${renderStorageTransfer()}${renderHelp()}`;
     }
 
     function renderSettingsMarkup() {
@@ -18446,11 +18533,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
       const focusedId = focused && content.contains(focused) ? focused.id : "";
       const selection = focused === nameInput ? [nameInput.selectionStart, nameInput.selectionEnd] : null;
       const openHelpTopics = new Set(state.openHelpTopics || []);
-      const usageHost = content?.querySelector?.('[data-layu-usage-settings="mwi_guild"]');
       updateRenderedMarkup(content, renderSettingsContent(snapshot));
-      const nextUsageHost = content?.querySelector?.('[data-layu-usage-settings="mwi_guild"]');
-      if (usageHost && nextUsageHost && usageHost !== nextUsageHost && usageHost.lang === nextUsageHost.lang)
-        nextUsageHost.replaceWith(usageHost);
       for (const topic of content?.querySelectorAll("[data-settings-help-topic]") || [])
         topic.open = openHelpTopics.has(topic.dataset.settingsHelpTopic);
       const updatedNameInput = settingsPanel.querySelector('[data-role="settings-sidebar-name"]');

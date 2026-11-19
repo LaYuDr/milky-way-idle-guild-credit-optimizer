@@ -25,7 +25,7 @@ real-game acceptance remain separate from local fixture testing; see
 | Browser runner, local server, sidebar startup, language and lifecycle | [Browser and sidebar checks](BROWSER_CHECKS.md)  |
 | Shrine, construction, market filters and full-data backup             | [Planning and backup checks](PLANNING_CHECKS.md) |
 | Trial import, display, ranking and persistent navigation              | [Trial history checks](TRIAL_CHECKS.md)          |
-| Storage compression, usage statistics and navigation                  | [Integration checks](INTEGRATION_CHECKS.md)      |
+| Storage compression, statistics removal and navigation                | [Integration checks](INTEGRATION_CHECKS.md)      |
 | Module ownership and data flow                                        | [Architecture](ARCHITECTURE.md)                  |
 | Release, recovery and immutable artifacts                             | [Releasing](RELEASING.md)                        |
 

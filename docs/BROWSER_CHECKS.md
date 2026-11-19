@@ -29,7 +29,7 @@ npm run test:browser -- --suite trials --widths 320,900 --locales zh,en
 Suites: `layout`, `plan-stability`, `runtime-contracts`, `credit`, `construction`, `settings`, `storage-transfer`, `trials`, `shrine-upgrade`,
 `upgrade-empty`, `market-filter`, `locale-race`, `sidebar-resize`,
 `sidebar-startup`, `sidebar-integration`, `construction-snapshot`, `token-guide`. `--suite all` runs
-all harness suites plus usage and persistence; it is not the default for a small feature change.
+all harness suites plus persistence; it is not the default for a small feature change.
 
 The runner rebuilds current artifacts without archival once for the harness matrix, starts a loopback
 server on a free port, and opens a fresh browser context for each case. It
@@ -93,8 +93,9 @@ and restart after exit, independently of the terminal or coding session. Its
 `source/control.mjs status` checks process state and both HTTP artifacts; `restart`
 reloads changed server code, and `uninstall` cancels background startup.
 Do not run foreground and background services on the same port simultaneously.
-Runtime, loader and harness requests rebuild from source; a failed build returns
-503 instead of serving stale artifacts. Invite and enhancement services use
+Runtime, loader and harness requests rebuild when watched source files change;
+unchanged sources reuse the last successful build and matching ETags return 304.
+A failed build returns 503 instead of serving stale artifacts. Invite and enhancement services use
 separate ports 4173 and 4175. Logs are in `~/Library/Logs/mwi-local-dev/`.
 
 Then install:

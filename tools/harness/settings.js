@@ -451,6 +451,7 @@ const prepareSettingsAudit = async () => {
     }
   };
   report.checks = {
+    usageControlsRemoved: document.querySelector("[data-layu-usage-settings]") === null,
     ...helpChecks,
     shrineIconsAndEffectsVisible:
       opened.settings.shrineGameIconCount === 4 &&

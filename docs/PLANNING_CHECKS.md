@@ -69,6 +69,10 @@ viewport/sidebar, and removes its temporary listeners when closed or its source 
 
 Shrine and level selectors use a custom, themed listbox popover. Shrine options are grouped
 by life/combat, with official icons, effect descriptions, selected marks and unavailable reasons.
+Each shrine option shows the tokens needed for one level on the right. The total includes direct
+token costs and whole batches of tokens exchanged for every required credit, without applying
+inventory, market prices, or the plan's exchange settings. The selected shrine uses the plan's
+start level. Other shrines use their current levels, which is where a newly selected plan starts.
 The hidden native select is only an adapter for the existing plan change handlers; it cannot
 receive user focus or open a system picker. Each plan
 can independently collapse its details while keeping the shrine selector, domain, editable start/target
@@ -275,8 +279,7 @@ key allowlist: UI and price preferences, every character's planner, trial record
 trial display/navigation/order, recovery-original backups, market live/snapshot/
 request state, and the official item-name catalog. Scope is this browser origin;
 it never uses `localStorage.clear()`, reads credentials, accesses IndexedDB,
-touches other plugins or changes usage settings/installation identity in the
-userscript manager. The separate **Trial history → Import JSON** flow is retained.
+touches other plugins or changes data in the userscript manager. The separate **Trial history → Import JSON** flow is retained.
 
 The full JSON envelope has `format: "mwi-guild-local-backup"`, schema version 1,
 exact `origin`, plugin version, export timestamp and `{key, rawValue}` entries.

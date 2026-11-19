@@ -37,6 +37,7 @@ test("发布脚本只允许当前版本归档并排除未跟踪工具草稿", as
   assert.equal(release.isAllowedReleasePath("src/userscript.js.orig", "1.1.29", false), false);
   assert.equal(release.isAllowedReleasePath("tools/dev-server.js", "1.1.29", true), true);
   assert.equal(release.isAllowedReleasePath("tools/check.mjs", "1.1.29", false), true);
+  assert.equal(release.isAllowedReleasePath("启动开发服务.command", "1.2.82", false), true);
   assert.equal(release.isAllowedReleasePath("tools/browser-audit.mjs", "1.1.29", false), true);
   for (const file of [
     "tools/harness-build.js",

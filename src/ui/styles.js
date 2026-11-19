@@ -754,6 +754,10 @@
         .mwi-shrine-picker-popover [aria-selected="true"] .mwi-shrine-picker-copy>small{color:#d5f7ed}
         .mwi-shrine-picker-popover .mwi-shrine-picker-icon{display:flex;flex:0 0 28px;align-items:center;justify-content:center}
         .mwi-shrine-picker-popover .mwi-shrine-picker-icon :is(svg,img){width:28px;height:28px}
+        .mwi-shrine-picker-popover .mwi-shrine-picker-token-cost{flex:0 0 auto;max-width:42%;text-align:right;overflow-wrap:anywhere}
+        .mwi-shrine-picker-popover .mwi-shrine-picker-token-cost strong{display:block;font-weight:650}
+        .mwi-shrine-picker-popover .mwi-shrine-picker-token-cost small{display:block;color:#b7bfd4;font-size:11px}
+        .mwi-shrine-picker-popover [aria-selected="true"] .mwi-shrine-picker-token-cost small{color:#d5f7ed}
         .mwi-shrine-picker-popover .mwi-shrine-picker-check{display:flex;flex:0 0 16px;align-items:center;color:#91dfcb}
         @media(prefers-reduced-motion:reduce){#mwi-credit-optimizer .mwi-shrine-picker-trigger>svg{transition:none}}
 

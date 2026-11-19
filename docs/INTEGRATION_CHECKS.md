@@ -87,32 +87,22 @@ The persistence audit runs two actual reloads at 320/900px in Chinese and Englis
 checks restored controls and identities, and uses isolated localhost storage with
 external requests blocked. Its fixture checks are not installed-game evidence.
 
-### Installation and activity statistics
+### Installation and activity statistics removed
 
-The guild production bundle enables default-on reporting through explicit build
-configuration. Saved `false` choices take precedence. The page runtime and dev
-loader do not contain the telemetry client. User-facing privacy and opt-out
-semantics are documented in [USAGE_STATISTICS.md](USAGE_STATISTICS.md).
+Current builds do not include the statistics client, its settings host, reporting
+permissions or tracking declaration. Existing userscript-manager values remain
+untouched and unused. Historical releases and previously collected data are not
+changed. See [USAGE_STATISTICS.md](USAGE_STATISTICS.md) for upgrade behavior.
 
-After building the production bundle, run:
+`test/build-archive.test.js` checks both installation entry points and rejects
+statistics code, endpoints and metadata in the production bundle. The settings
+matrix checks the removed host and remaining settings interactions:
 
 ```bash
-npm run test:browser -- --suite usage --channel chrome
 npm run test:browser -- --suite settings --channel chrome
 ```
 
-The usage runner also checks that unrelated DOM changes do not read usage settings or restart the reporting timer, and that replacing the settings host mounts the current state and disposes the detached controls.
-
-The usage runner uses the settings matrix (eleven Chinese widths from 320–1200px,
-English 320/610/900) with mocked GM storage/transport on intercepted documents.
-It checks default-on and exact payloads, synthetic-click rejection, failed
-preference saves, one identity-free opt-out attempt even when delivery fails,
-remote-tab disable without extra events, saved-off reload, enable/cancel
-confirmation, same-day deduplication, in-flight heartbeat cancellation, privacy
-text overflow and minimum control height. It saves 320px Chinese/English captures
-and a matrix report under `.workbench/browser-usage-*`. No real game or statistics
-service is contacted. This does not replace final Tampermonkey or receiver
-integration evidence.
+These are local fixture checks, not installed-game or silent-update acceptance.
 
 ### Guild credit icon navigation and default page migration (2026-10-27)
 

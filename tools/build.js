@@ -5,7 +5,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
-const usageBuild = require("./usage-build.js");
 const source = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const outputDirectory = path.join(root, "dist");
 fs.mkdirSync(outputDirectory, { recursive: true });
@@ -71,7 +70,7 @@ const header = `// ==UserScript==
 // @description:en Milky Way Idle Guild Assistant: compare credit exchange costs, plan shrine upgrades and guild construction, and save trial statistics.
 // @match        https://www.milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
-${usageBuild.metadata}// @grant        GM_addElement
+// @grant        GM_addElement
 // @grant        unsafeWindow
 // @sandbox      raw
 // @run-at       document-start
@@ -82,8 +81,7 @@ ${usageBuild.metadata}// @grant        GM_addElement
 const SOURCE_FILES = require("./runtime-sources.js");
 const runtimeSource = SOURCE_FILES.map((file) => `// SOURCE: ${file}\n${source(file)}`).join("\n\n");
 const runtime = `// MWI_GUILD_CREDIT_RUNTIME\nwindow.MwiGuildCreditVersion = ${JSON.stringify(version)};\n\n${runtimeSource}`;
-const usage = usageBuild.buildUsage(root, "src/runtime/usage-client.js", "mwi_guild", "公会助手", version);
-const bundle = `${header}${usage}${runtime}`;
+const bundle = `${header}${runtime}`;
 const output = path.join(outputDirectory, "milky-way-idle-guild-assistant.user.js");
 fs.writeFileSync(output, bundle);
 // Keep the original installation/sync URL serving the exact same complete script.

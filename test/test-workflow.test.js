@@ -161,7 +161,7 @@ test("浏览器报告拒绝空检查、非布尔真值、初始化错误、溢�
   assert.deepEqual(reportFailures("construction", construction), ["interactions.checks.drag"]);
 });
 
-test("统一浏览器入口包含独立套件，统计检查先构建，所有入口共享浏览器选择", async () => {
+test("统一浏览器入口包含独立套件，所有入口共享浏览器选择", async () => {
   const { browserPlan, EXTRA_SUITES } = await import("../tools/test-browser.mjs");
   const { SUITES } = await import("../tools/browser-audit.mjs");
   const { browserLaunchOptions } = await import("../tools/browser-options.mjs");
@@ -172,20 +172,15 @@ test("统一浏览器入口包含独立套件，统计检查先构建，所有�
     assert.equal(step.env.MWI_BROWSER_CHANNEL, "chrome");
     assert.ok(fs.existsSync(path.resolve(__dirname, "..", step.args[0])));
   }
-  const usage = browserPlan(["--suite", "usage"]);
-  assert.deepEqual(
-    usage.steps.map((step) => step.name),
-    ["build", "usage"]
-  );
-  assert.equal(usage.steps[0].env.MWI_ARCHIVE_RELEASE, "0");
+  assert.throws(() => browserPlan(["--suite", "usage"]));
   assert.equal(browserPlan(["--suite", "persistence,persistence"]).steps.length, 1);
   for (const argv of [
     [],
     ["--suite", "missing"],
     ["--suite", "all", "--widths", "320"],
-    ["--suite", "usage", "--locales", "en"],
-    ["--suite", "usage", "--channel", "unknown"],
-    ["--suite", "usage", "--suite", "trials"]
+    ["--suite", "persistence", "--locales", "en"],
+    ["--suite", "persistence", "--channel", "unknown"],
+    ["--suite", "persistence", "--suite", "trials"]
   ])
     assert.throws(() => browserPlan(argv));
   const subset = browserPlan(["--suite", "trials", "--widths", "320", "--locales", "en"]);

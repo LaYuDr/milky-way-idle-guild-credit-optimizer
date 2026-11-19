@@ -515,10 +515,35 @@
           if (select.dataset.role !== "plan-buff") return {};
           const candidate = entries.find((item) => item.hrid === option.value);
           if (!candidate) return {};
+          const start = option.selected
+            ? Number(select.closest("[data-plan-id]").querySelector('[data-role="plan-start"]').value)
+            : state.guildBuffLevels == null
+              ? null
+              : currentGuildBuffLevel(candidate);
+          let tokenCost;
+          if (start === null || start < candidate.maxLevel) {
+            const materials =
+              start === null ? null : core.aggregateGuildBuffLevelCosts(candidate.detail.levelCosts, start, start + 1);
+            const estimate =
+              materials?.status === "ok"
+                ? core.estimateGuildUpgradeCosts(
+                    materials.totals,
+                    {},
+                    {},
+                    {
+                      useGuildTokensForMissingCredits: true,
+                      guildTokenCreditConversions: GUILD_TOKEN_CREDIT_CONVERSIONS
+                    }
+                  )
+                : null;
+            tokenCost = estimate?.status === "ok" ? formatNumber(estimate.guildTokensRequired) : "—";
+          }
           return {
             icon: guildBuildingIconMarkup?.({ hrid: candidate.detail.shrineHrid }, sprite) || "",
             description: effects.summary(candidate.detail),
-            reason: option.disabled ? t(plannedHrids.has(candidate.hrid) ? "shrineAlreadyPlanned" : "shrineMaxed") : ""
+            reason: option.disabled ? t(plannedHrids.has(candidate.hrid) ? "shrineAlreadyPlanned" : "shrineMaxed") : "",
+            tokenCost,
+            tokenCostLabel: t("shrineNextLevelTokenCost")
           };
         },
         pickerSnapshot,
