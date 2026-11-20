@@ -108,8 +108,16 @@
     function needsReconcile(records) {
       if (state.creditTab?.dataset.mwiCreditSuperseded === "true") return true;
       if (!integration || !state.creditTab?.isConnected || !state.panel?.isConnected) return true;
-      return records.some(({ target }) => {
+      return records.some(({ target, addedNodes, removedNodes }) => {
         const element = target.nodeType === 1 ? target : target.parentElement;
+        if (element?.closest?.('[data-mwi-internal-stage="true"]')) return false;
+        if (
+          element === integration.panelHost &&
+          ((addedNodes?.length && Array.from(addedNodes).every((node) => node.dataset?.mwiInternalStage === "true")) ||
+            (removedNodes?.length &&
+              Array.from(removedNodes).every((node) => node.dataset?.mwiInternalStage === "true")))
+        )
+          return false;
         return (
           element === integration.panelHost ||
           element === integration.tabBar ||
@@ -303,7 +311,9 @@
       );
       documentRef.dispatchEvent(new windowRef.CustomEvent(SIDEBAR_REPLACEMENT_EVENT, { detail: OWNER }));
       documentRef.addEventListener(SIDEBAR_REPLACEMENT_EVENT, replacementRequested);
-      interval = windowRef.setInterval(refresh, 3000);
+      interval = windowRef.setInterval(() => {
+        if (!documentRef.hidden) refresh();
+      }, 3000);
       documentRef.addEventListener("visibilitychange", schedule);
       windowRef.addEventListener("pageshow", schedule);
       windowRef.addEventListener("resize", schedule, { passive: true });

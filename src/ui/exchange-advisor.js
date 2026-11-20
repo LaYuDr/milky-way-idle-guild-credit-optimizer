@@ -317,20 +317,20 @@
         : t("advisorReference", { reference });
       const collapseLabel = t("collapseExchangeAdvisor");
       const header = `<header class="head"><div class="title"><span>${escapeHtml(t("exchangeRecommendation"))}</span><span class="credit">${escapeHtml(data.creditName)}</span></div><div class="head-actions"><span class="reference">${escapeHtml(referenceLabel)}</span><button class="advisor-toggle" data-role="toggle-advisor" type="button" aria-controls="mwi-exchange-advisor-content" aria-expanded="true" aria-label="${escapeHtml(collapseLabel)}" title="${escapeHtml(collapseLabel)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg></button></div></header>`;
-      let summary = t("chooseItem");
-      if (data.selectedOptimal) summary = t("alreadyOptimal");
-      else if (!data.selected && data.unavailableReason) summary = data.unavailableReason;
+      let summary = escapeHtml(t("chooseItem"));
+      if (data.selectedOptimal) summary = escapeHtml(t("alreadyOptimal"));
+      else if (!data.selected && data.unavailableReason) summary = escapeHtml(data.unavailableReason);
       else if (comparison && data.replacement.creditDifference > 0)
         summary = t("sellAndBuyMore", {
-          count: formatNumber(data.replacement.creditDifference),
+          count: escapeHtml(formatNumber(data.replacement.creditDifference)),
           credit: escapeHtml(data.creditName)
         });
       else if (comparison && data.replacement.creditDifference < 0)
         summary = t("directMore", {
-          count: formatNumber(-data.replacement.creditDifference),
+          count: escapeHtml(formatNumber(-data.replacement.creditDifference)),
           credit: escapeHtml(data.creditName)
         });
-      else if (comparison) summary = t("sameCredits");
+      else if (comparison) summary = escapeHtml(t("sameCredits"));
       const selected = comparison
         ? advisorOptionMarkup(t("selected"), data.selected, {
             credits: data.replacement.directCredits,
@@ -491,6 +491,12 @@
 
     function nodeMayContainGuildExchangeModal(node) {
       if (!node || node.nodeType !== 1) return false;
+      if (
+        node.id === "mwi-credit-optimizer" ||
+        node.dataset?.mwiInternalStage === "true" ||
+        node.closest?.('#mwi-credit-optimizer, [data-mwi-internal-stage="true"]')
+      )
+        return false;
       const selector = '[class*="GuildPanel_exchangeModalContent"]';
       if (node.matches(selector)) return true;
       // Only child-list changes reach this observer. Inspecting each newly added

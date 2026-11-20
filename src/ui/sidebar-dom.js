@@ -15,7 +15,7 @@
   const MAX_SIDEBAR_ANCESTORS = 12;
 
   function labelForTab(tab) {
-    return String(tab.innerText || tab.textContent || "")
+    return String(tab.textContent || tab.innerText || "")
       .replaceAll("\n", "")
       .trim();
   }

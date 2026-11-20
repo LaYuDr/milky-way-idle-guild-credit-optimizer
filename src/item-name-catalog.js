@@ -137,6 +137,7 @@
 
   function webpackLocaleModuleMap(entries) {
     const moduleMap = new Map();
+    const anchorPattern = /["']\.\/(?:zh-CN|zh-TW|zh|zh-Hans)\/index\.js["']/i;
     const pattern = /["']\.\/([^"'\\]+)\/index\.js["']\s*:\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]/g;
     let scanned = 0;
     for (const entry of entries) {
@@ -149,14 +150,16 @@
         } catch (_) {
           continue;
         }
-        if (!source.includes("./zh-TW/index.js")) continue;
+        if (!anchorPattern.test(source)) continue;
         for (const match of source.matchAll(pattern)) {
           const locale = String(match[1] || "")
             .trim()
             .toLowerCase()
             .replaceAll("_", "-");
-          if (locale === "zh" || locale === "zh-cn" || locale === "zh-hans" || locale.startsWith("zh-hans-"))
+          if (locale === "zh" || locale === "zh-cn" || locale === "zh-hans" || locale.startsWith("zh-hans-")) {
             moduleMap.set("zh-CN", String(match[2]));
+            return moduleMap;
+          }
         }
       }
     }

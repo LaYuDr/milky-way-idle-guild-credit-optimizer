@@ -480,17 +480,33 @@
       };
     }
 
+    function ensurePanelStyles() {
+      const styleId = "mwi-credit-optimizer-style";
+      const existing = document.getElementById && document.getElementById(styleId);
+      if (existing) {
+        if (existing.textContent !== stylesApi.PANEL_STYLES) existing.textContent = stylesApi.PANEL_STYLES;
+        return true;
+      }
+      const target = document.head || document.documentElement;
+      if (!target || typeof document.createElement !== "function" || typeof target.appendChild !== "function")
+        return false;
+      const style = document.createElement("style");
+      style.id = styleId;
+      style.textContent = stylesApi.PANEL_STYLES;
+      target.appendChild(style);
+      return true;
+    }
+
     function createPanel() {
       const savedActiveView = state.activeView;
       normalizedPanelOrder();
       if (!panelViewEnabled(state.activeView)) state.activeView = nearestVisiblePanelView(state.activeView);
+      const hasSharedStyle = ensurePanelStyles();
       const panel = document.createElement("section");
       panel.id = "mwi-credit-optimizer";
       panel.dataset.activeView = state.activeView;
       panel.innerHTML = `
-        <style>
-          ${stylesApi.PANEL_STYLES}
-        </style>
+        ${hasSharedStyle ? "" : `<style>${stylesApi.PANEL_STYLES}</style>`}
         <h3>${escapeHtml(t("panelTitle"))}</h3>
         <div class="mwi-plugin-version" data-role="version-status" aria-live="polite"></div>
         <div class="mwi-view-tabs-shell">

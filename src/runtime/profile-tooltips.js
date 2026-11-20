@@ -107,6 +107,9 @@
     }
     function render(container, profile, kind, record) {
       clear(container);
+      for (const existing of Array.from(mounted)) {
+        if (existing && existing.isConnected === false) clear(existing);
+      }
       try {
         const content = tooltipContent(getController(), profile, kind, record);
         const renderer = content && resolveReactDOM();

@@ -55,7 +55,7 @@ handoff gate. `check:handoff` includes `check` and `git diff --check`; do not ru
 on unchanged inputs. Release readiness is separate: use `release:dry-run` for
 release preparation or release-tool verification, not as a code handoff requirement.
 
-For browser checks use `npm run test:browser -- --suite <affected-suite>`;
+For browser checks use `npm run test:browser -- --suite <affected-suite>` (runs parallel-safe cases concurrently with live progress; add `--fast` or use `npm run test:browser:fast -- --suite <affected-suite>` for representative breakpoints during routine UI changes, and keep full 11-width matrices for major layout refactors);
 shared styles, localization logic or shell changes require every affected suite.
 Plain translated wording follows the display-copy row above.
 Width/locale subsets are smoke checks, and fixtures are not live-game evidence.

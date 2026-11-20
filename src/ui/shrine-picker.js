@@ -196,9 +196,9 @@
         (event) => {
           if (!popup.contains(event.target)) close();
         },
-        { ...events, capture: true }
+        { ...events, capture: true, passive: true }
       );
-      win.addEventListener("resize", position, events);
+      win.addEventListener("resize", position, { ...events, passive: true });
       observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
     }
 

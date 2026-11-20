@@ -57,19 +57,30 @@
     return text;
   }
 
-  function encode(text) {
+  function encode(text, options) {
     if (text.length < MIN_LENGTH || text.length > MAX_LENGTH) return text;
+    const trustedJson = Boolean(options && options.trustedJson);
+    const verify = !options || options.verify !== false;
     try {
       // Never migrate malformed JSON or non-JSON values merely by reading them.
-      JSON.parse(text);
+      if (!trustedJson) JSON.parse(text);
       const encoded = `${PREFIX}${text.length}:${checksum(text)}:${lz.compressToUTF16(text)}`;
       if (encoded.length > text.length * 0.9) return text;
+      if (!verify) return encoded;
       // Verify the entire original string, including unknown fields and precision,
       // before replacing an existing value with the smaller representation.
       return decode(encoded) === text ? encoded : text;
     } catch (_) {
       return text;
     }
+  }
+
+  function isRegenerableCacheKey(key) {
+    return (
+      key === "mwi-guild-credit-live-market-v1" ||
+      key === "mwi-guild-credit-marketplace-snapshot-v1" ||
+      key === "mwi-guild-credit-official-item-names-v1"
+    );
   }
 
   const GENERATION_KEY = "mwi-guild-storage-generation-v1";
@@ -188,7 +199,9 @@
       },
       setItem(key, value) {
         const text = String(value);
-        const encoded = eligible(key) ? encode(text) : text;
+        const encoded = eligible(key)
+          ? encode(text, isRegenerableCacheKey(key) ? { trustedJson: true, verify: false } : undefined)
+          : text;
         // Propagate quota/access failures to the existing save/rollback handling.
         storage.setItem(key, encoded);
         remember(key, encoded, text);

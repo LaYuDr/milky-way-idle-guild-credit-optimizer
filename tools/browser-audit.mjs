@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createDevServer } from "./dev-server.js";
@@ -12,6 +13,8 @@ import { auditConstructionTrials } from "./browser-construction-trials.mjs";
 
 const WIDTHS = [320, 360, 420, 460, 480, 520, 560, 610, 720, 900, 1200];
 const SMALL = [320, 420, 610, 900];
+const FAST_ENGLISH = [320, 900];
+const DEFAULT_CONCURRENCY = Math.min(4, Math.max(2, (os.cpus()?.length || 2) - 1));
 const suite = (flag, widths = WIDTHS, english = [320, 610, 900]) => ({ flag, widths, english });
 export const SUITES = {
   layout: suite("layoutAudit", WIDTHS, []),
@@ -37,7 +40,15 @@ export function auditPlan(argv) {
   const options = {};
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
-    if (!["--suite", "--widths", "--locales", "--channel"].includes(key) || options[key] !== undefined) {
+    if (key === "--fast") {
+      if (options["--fast"] !== undefined) throw new Error(`未知或重复参数：${key}`);
+      options["--fast"] = true;
+      continue;
+    }
+    if (
+      !["--suite", "--widths", "--locales", "--channel", "--concurrency"].includes(key) ||
+      options[key] !== undefined
+    ) {
       throw new Error(`未知或重复参数：${key}`);
     }
     const value = argv[++index];
@@ -55,17 +66,27 @@ export function auditPlan(argv) {
   if (locales?.some((locale) => !["zh", "en"].includes(locale))) throw new Error("语言仅支持 zh,en。");
   const channel = options["--channel"] || "chromium";
   if (!["chromium", "chrome", "msedge"].includes(channel)) throw new Error("浏览器仅支持 chromium、chrome、msedge。");
+  const concurrency = options["--concurrency"] ? Number(options["--concurrency"]) : DEFAULT_CONCURRENCY;
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
+    throw new Error("并发数必须是 1～8 的整数。");
+  }
+  const fast = Boolean(options["--fast"]);
   const cases = [];
   for (const name of new Set(names)) {
     const spec = SUITES[name];
     for (const locale of new Set(locales || ["zh", "en"])) {
-      for (const width of new Set(widths || (locale === "en" ? spec.english : spec.widths))) {
+      let suiteWidths = locale === "en" ? spec.english : spec.widths;
+      if (!widths && fast) {
+        if (locale === "zh" && suiteWidths.length > SMALL.length) suiteWidths = SMALL;
+        else if (locale === "en" && suiteWidths.length > FAST_ENGLISH.length) suiteWidths = FAST_ENGLISH;
+      }
+      for (const width of new Set(widths || suiteWidths)) {
         cases.push({ name, flag: spec.flag, locale, width });
       }
     }
   }
   if (!cases.length) throw new Error("所选条件没有审计案例；请明确指定宽度。");
-  return { cases, channel, custom: Boolean(widths || locales) };
+  return { cases, channel, concurrency, fast, custom: Boolean(widths || locales) };
 }
 
 export function reportFailures(name, report) {
@@ -310,13 +331,46 @@ async function main() {
       headless: true,
       ...(plan.channel === "chromium" ? {} : { channel: plan.channel })
     });
-    console.log(`${plan.custom ? "自定义子集（不代表完整矩阵）" : "所选项目的文档矩阵"}：${plan.cases.length} 项`);
-    for (const entry of plan.cases) {
+    const modeLabel = plan.custom
+      ? "自定义子集（不代表完整矩阵）"
+      : plan.fast
+        ? "快速代表宽度矩阵（--fast）"
+        : "所选项目的文档矩阵";
+    const total = plan.cases.length;
+    const parallelTasks = [];
+    const serialTasks = [];
+    for (let index = 0; index < total; index += 1) {
+      const item = { index, entry: plan.cases[index] };
+      // Fullscreen tests share browser window state and must run serially.
+      if (item.entry.name === "trials") serialTasks.push(item);
+      else parallelTasks.push(item);
+    }
+    const effectiveConcurrency = parallelTasks.length > 1 ? Math.min(plan.concurrency, parallelTasks.length) : 1;
+    console.log(`${modeLabel}：${total} 项（并发 ${effectiveConcurrency}）`);
+    results.length = total;
+    let completed = 0;
+    const runOne = async ({ index, entry }) => {
+      const started = Date.now();
       const result = await runAuditCase(browser, baseURL, entry, directory);
-      results.push(result);
+      results[index] = result;
+      completed += 1;
+      const elapsed = ((Date.now() - started) / 1000).toFixed(1);
       console.log(
-        `${result.failures.length ? "FAIL" : "PASS"} ${entry.name}/${entry.locale}/${entry.width}${result.failures.length ? ": " + result.failures.join("; ").slice(0, 1200) : ""}`
+        `[${completed}/${total}] ${result.failures.length ? "FAIL" : "PASS"} ${entry.name}/${entry.locale}/${entry.width} (${elapsed}s)${result.failures.length ? ": " + result.failures.join("; ").slice(0, 1200) : ""}`
       );
+    };
+    if (parallelTasks.length) {
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < parallelTasks.length) {
+          const next = parallelTasks[cursor++];
+          await runOne(next);
+        }
+      };
+      await Promise.all(Array.from({ length: effectiveConcurrency }, () => worker()));
+    }
+    for (const item of serialTasks) {
+      await runOne(item);
     }
     const failed = results.filter((result) => result.failures.length).length;
     console.log(`浏览器审计：${results.length - failed}/${results.length} 通过；报告／失败截图：${directory}`);

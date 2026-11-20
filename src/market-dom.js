@@ -73,8 +73,11 @@
 
   function tradableRange(documentRef) {
     if (!documentRef || typeof documentRef.querySelectorAll !== "function") return { min: null, max: null };
-    for (const node of Array.from(documentRef.querySelectorAll('[class*="MarketplacePanel_"]'))) {
-      const text = String(node.textContent || "").replace(/,/g, "");
+    const nodes = Array.from(documentRef.querySelectorAll('[class*="MarketplacePanel_"]'));
+    for (const node of nodes) {
+      const rawText = String(node.textContent || "");
+      if (!rawText.includes("可交易区间") && !/Tradable\s+Range/i.test(rawText)) continue;
+      const text = rawText.replace(/,/g, "");
       const match = text.match(
         /(?:可交易区间|Tradable\s+Range)\s*[:：]?\s*([0-9]+(?:\.[0-9]+)?[KMBT]?)\s*(?:-|–|—|~|至|到)\s*([0-9]+(?:\.[0-9]+)?[KMBT]?)/i
       );
@@ -108,7 +111,14 @@
       if (side) snapshot[side] = orderBookEntries(table);
     }
     if (!Array.isArray(snapshot.asks) && !Array.isArray(snapshot.bids)) return null;
-    snapshot.signature = JSON.stringify([snapshot.itemHrid, snapshot.enhancementLevel, snapshot.asks, snapshot.bids]);
+    snapshot.signature = JSON.stringify([
+      snapshot.itemHrid,
+      snapshot.enhancementLevel,
+      snapshot.asks,
+      snapshot.bids,
+      snapshot.priceBandMin,
+      snapshot.priceBandMax
+    ]);
     return snapshot;
   }
 

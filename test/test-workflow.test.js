@@ -118,6 +118,21 @@ test("浏览器矩阵保留文档宽度和语言组合，明确标记自定义�
   const subset = auditPlan(["--suite", "trials,settings", "--widths", "420", "--locales", "zh"]);
   assert.equal(subset.custom, true);
   assert.equal(subset.cases.length, 2);
+  const fast = auditPlan(["--suite", "trials", "--fast", "--concurrency", "3"]);
+  assert.equal(fast.fast, true);
+  assert.equal(fast.custom, false);
+  assert.equal(fast.concurrency, 3);
+  assert.equal(fast.cases.length, 6);
+  assert.deepEqual(
+    fast.cases.filter((entry) => entry.locale === "zh").map((entry) => entry.width),
+    [320, 420, 610, 900]
+  );
+  assert.deepEqual(
+    fast.cases.filter((entry) => entry.locale === "en").map((entry) => entry.width),
+    [320, 900]
+  );
+  assert.throws(() => auditPlan(["--suite", "trials", "--concurrency", "0"]), /并发/);
+  assert.throws(() => auditPlan(["--suite", "trials", "--concurrency", "9"]), /并发/);
 });
 
 test("浏览器报告拒绝空检查、非布尔真值、初始化错误、溢出和嵌套检查失败", async () => {
@@ -185,7 +200,31 @@ test("统一浏览器入口包含独立套件，所有入口共享浏览器选�
     assert.throws(() => browserPlan(argv));
   const subset = browserPlan(["--suite", "trials", "--widths", "320", "--locales", "en"]);
   assert.equal(subset.steps.length, 1);
+  const fastWithExtra = browserPlan(["--suite", "credit,persistence", "--fast"]);
+  assert.equal(fastWithExtra.steps.length, 2);
+  assert.ok(fastWithExtra.steps[0].args.includes("--fast"));
   assert.deepEqual(browserLaunchOptions("chromium"), { headless: true });
   assert.deepEqual(browserLaunchOptions("chrome"), { headless: true, channel: "chrome" });
   assert.throws(() => browserLaunchOptions("unknown"));
+});
+
+test("异步检查运行器可实时透传子步骤进度并完整写入日志", async (t) => {
+  const { runStepsAsync } = await import("../tools/check.mjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mwi-check-async-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const lines = [];
+  const result = await runStepsAsync(
+    [
+      {
+        name: "stream",
+        command: process.execPath,
+        args: ["-e", 'console.log("step-line-1"); console.log("step-line-2");']
+      }
+    ],
+    { root, label: "browser-run", print: (line) => lines.push(line), streamProgress: true }
+  );
+  assert.equal(result.exitCode, 0);
+  assert.ok(lines.some((line) => line.includes("step-line-1")));
+  assert.ok(lines.some((line) => line.includes("step-line-2")));
+  assert.match(fs.readFileSync(result.results[0].log, "utf8"), /step-line-1[\r\n]+step-line-2/);
 });

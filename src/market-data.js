@@ -493,17 +493,17 @@
     if (!itemHrid || level === null || (field !== "a" && field !== "b")) return null;
     const liveQuote =
       liveData && liveData[itemHrid] && liveData[itemHrid].levels && liveData[itemHrid].levels[String(level)];
-    const tradableRange = resolveTradableRange(liveData, itemHrid, level);
+    const minTradable = field === "b" ? resolveTradableRange(liveData, itemHrid, level).min : null;
     if (liveQuote && Object.prototype.hasOwnProperty.call(liveQuote, field)) {
       const livePrice = Number(liveQuote[field]);
       if (!Number.isFinite(livePrice) || livePrice <= 0) return null;
-      return field === "b" && tradableRange.min !== null && livePrice < tradableRange.min ? null : livePrice;
+      return minTradable !== null && livePrice < minTradable ? null : livePrice;
     }
     const snapshotQuote =
       snapshot && snapshot.marketData && snapshot.marketData[itemHrid] && snapshot.marketData[itemHrid][String(level)];
     const snapshotPrice = Number(snapshotQuote && snapshotQuote[field]);
     if (!Number.isFinite(snapshotPrice) || snapshotPrice <= 0) return null;
-    return field === "b" && tradableRange.min !== null && snapshotPrice < tradableRange.min ? null : snapshotPrice;
+    return minTradable !== null && snapshotPrice < minTradable ? null : snapshotPrice;
   }
 
   function resolveTradableRange(liveData, itemHrid, enhancementLevel) {

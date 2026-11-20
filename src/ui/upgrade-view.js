@@ -703,10 +703,19 @@
       return `<div class="mwi-material-plan-item" data-guide-item-hrid="${escapeHtml(plan.itemHrid)}"><span class="mwi-material-plan-icon">${marketItemIconMarkup(plan.itemHrid, itemNameForMaterial(plan.itemHrid), "", hasInventory ? Math.max(0, plan.requiredItems - (Number(materialInventory?.[plan.itemHrid]) || 0)) : null)}</span><span><b>${escapeHtml(itemNameForMaterial(plan.itemHrid))}</b><small>${escapeHtml(t("backpackInventory", { count: hasInventory ? formatNumber(Number(materialInventory && materialInventory[plan.itemHrid]) || 0) : t("notRead") }))}</small></span></div><div class="mwi-material-plan-need"><small>${escapeHtml(t("optimalExchangeNeeds"))}</small><strong>${formatNumber(plan.requiredItems)}</strong></div><span class="mwi-material-plan-rate">${escapeHtml(t("exchangeRate", { items: itemQuantity(plan.itemCount), credits: creditQuantity(plan.creditCount) }))}</span>`;
     }
 
-    function renderMaterialTotals(results, totals, estimate, hasInventory, creditMaterialPlans, materialInventory) {
+    function renderMaterialTotals(
+      results,
+      totals,
+      estimate,
+      hasInventory,
+      creditMaterialPlans,
+      materialInventory,
+      entries
+    ) {
+      const entryByHrid = new Map((entries || guildBuffEntries()).map((candidate) => [candidate.hrid, candidate]));
       const planSummary = results
         .map((plan) => {
-          const entry = guildBuffEntries().find((candidate) => candidate.hrid === plan.guildBuffHrid);
+          const entry = entryByHrid.get(plan.guildBuffHrid);
           const label = entry ? guildBuffLabel(entry.detail, entry.hrid) : plan.guildBuffHrid;
           return `<span>${escapeHtml(label)} ${plan.startLevel} -> ${plan.targetLevel}</span>`;
         })
@@ -927,7 +936,8 @@
           estimate,
           hasInventory,
           creditMaterialPlans,
-          materialInventory
+          materialInventory,
+          entries
         )
       );
     }

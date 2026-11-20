@@ -455,6 +455,7 @@
 
     function guideMutationMayMatter(node) {
       if (!node || node.nodeType !== 1) return false;
+      if (node.dataset?.mwiInternalStage === "true" || node.closest?.('[data-mwi-internal-stage="true"]')) return false;
       if (node.id === "mwi-credit-optimizer" || (node.closest && node.closest("#mwi-credit-optimizer"))) return true;
       const selector =
         '[class*="GuildPanel_guildTile"],[class*="GuildPanel_exchangeModalContent"],[class*="Modal_modal"],[class*="ItemSelector"],[class*="Item_item"],[role="tab"]';
@@ -477,6 +478,7 @@
         const Observer = guildExchangeMutationObserver();
         if (Observer) {
           state.shrineGuideObserver = new Observer((mutations) => {
+            if (document.hidden) return;
             if (
               mutations.some((mutation) =>
                 [...Array.from(mutation.addedNodes || []), ...Array.from(mutation.removedNodes || [])].some(
@@ -494,13 +496,13 @@
           if (state.shrineGuideEnabled && guideInteractionMayMatter(event.target)) scheduleShrineGuide();
         };
         const schedulePosition = () => {
-          if (state.shrineGuideEnabled) scheduleShrineGuide();
+          if (state.shrineGuideEnabled && !document.hidden) scheduleShrineGuide();
         };
         document.addEventListener("click", schedule, true);
         document.addEventListener("input", schedule, true);
         document.addEventListener("change", schedule, true);
-        document.addEventListener("scroll", schedulePosition, true);
-        window.addEventListener("resize", schedulePosition, true);
+        document.addEventListener("scroll", schedulePosition, { capture: true, passive: true });
+        window.addEventListener("resize", schedulePosition, { capture: true, passive: true });
         state.shrineGuideDocumentHandlers = { schedule, schedulePosition };
         state.shrineGuideDocumentListenersInstalled = true;
       }

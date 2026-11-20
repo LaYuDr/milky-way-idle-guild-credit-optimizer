@@ -11,7 +11,7 @@ const dist = path.join(root, "dist");
 const port = Number(process.env.PORT || 4174);
 
 // Files that feed the build. When none of them changed, reuse the last build.
-const SOURCE_ROOTS = ["src", "tools", "releases", "package.json"];
+const SOURCE_ROOTS = ["src", "tools", "package.json"];
 
 function rebuild() {
   execFileSync(process.execPath, [path.join(root, "tools/build.js")], {

@@ -130,18 +130,20 @@
       const button = panel.querySelector('[data-role="refresh"]');
       const target = Number(panel.querySelector('[data-role="target"]').value);
       button.disabled = true;
-      status.hidden = false;
-      results.replaceChildren();
+      const hadResults = Boolean(results.childElementCount);
+      if (!hadResults) status.hidden = false;
 
       const unfilteredCreditGroups = creditConversionGroups({ applyPriceLimit: false });
       const conversionCount = unfilteredCreditGroups.reduce((total, group) => total + group.conversions.length, 0);
       if (!conversionCount) {
+        status.hidden = false;
         status.textContent = t("noExchangeRules");
+        updateRenderedMarkup(results, "");
         button.disabled = false;
         finishRefresh(panel);
         return;
       }
-      status.textContent = t("readingRules", { count: formatNumber(conversionCount) });
+      if (!hadResults) status.textContent = t("readingRules", { count: formatNumber(conversionCount) });
 
       try {
         await loadSnapshot(Boolean(forceSnapshot));
@@ -162,7 +164,10 @@
         const tokenValues = guildTokenValues(creditGroups);
         status.textContent = "";
         status.hidden = true;
-        results.innerHTML = `${renderGuildTokenValues(tokenValues)}<div class="mwi-credit-grid">${rankedGroups.map((group) => renderCreditSection(group.creditItemHrid, group.color, group.ranked, group.priceLimited)).join("")}</div>`;
+        updateRenderedMarkup(
+          results,
+          `${renderGuildTokenValues(tokenValues)}<div class="mwi-credit-grid">${rankedGroups.map((group) => renderCreditSection(group.creditItemHrid, group.color, group.ranked, group.priceLimited)).join("")}</div>`
+        );
         if (state.marketSnapshotFallbackActive) {
           const ageMinutes = Math.max(1, Math.floor((Date.now() - Number(state.snapshotFetchedAt || 0)) / 60_000));
           status.textContent = t("snapshotFallbackUsed", { minutes: formatNumber(ageMinutes) });
@@ -171,6 +176,7 @@
         button.disabled = false;
         finishRefresh(panel);
       } catch (error) {
+        status.hidden = false;
         status.textContent = t("snapshotLoadFailed", { message: error.message });
         button.disabled = false;
         finishRefresh(panel);

@@ -1447,15 +1447,30 @@
       const difference = start !== null && target !== null ? target - start : null;
       return { ...effect, start, target, gain: Number.isFinite(difference) ? difference : null };
     });
+    const levelCosts = detail && detail.levelCosts;
     return {
       ...cost,
       effects: comparison,
       steps: Array.from({ length: cost.targetLevel - cost.startLevel }, (_, index) => {
         const level = cost.startLevel + index + 1;
+        const rawStep = Array.isArray(levelCosts) ? levelCosts[level] : levelCosts && levelCosts[level];
+        let stepTotals;
+        if (Array.isArray(rawStep)) {
+          const merged = new Map();
+          for (const item of rawStep) {
+            const itemHrid = String((item && item.itemHrid) || "");
+            const count = Number(item && item.count);
+            if (!itemHrid || !Number.isFinite(count) || count <= 0) continue;
+            merged.set(itemHrid, (merged.get(itemHrid) || 0) + count);
+          }
+          stepTotals = Array.from(merged.entries()).map(([itemHrid, count]) => ({ itemHrid, count }));
+        } else {
+          stepTotals = aggregateGuildBuffLevelCosts(levelCosts, level - 1, level).totals;
+        }
         return {
           level,
           effects: effects.map((effect) => ({ ...effect, value: guildBuffEffectAtLevel(effect, level) })),
-          totals: aggregateGuildBuffLevelCosts(detail.levelCosts, level - 1, level).totals
+          totals: stepTotals
         };
       })
     };

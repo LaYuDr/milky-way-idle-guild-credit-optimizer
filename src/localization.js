@@ -98,7 +98,6 @@
       inventoryUnavailable: "未读取背包库存，缺口暂按 0 件库存计算。",
       noCreditPrice: "以下信用点暂无可用市场价格：{items}。",
       costSummary: "成本概览",
-      inventoryAndMissing: "库存 {owned} · 缺 {missing}",
       inventory: "库存 {count}",
       missingCount: "缺 {count}",
       inventoryNotRead: "库存未读取",
@@ -138,7 +137,6 @@
       snapshotFailed: "公开市场快照读取失败，暂未估算金币成本。",
       panelTitle: "公会助手",
       creditValue: "信用点性价比",
-      creditValueHint: "按目标数量比较公开市场成本，首项为当前最优兑换。",
       shrineUpgrade: "神龛升级",
       guildConstruction: "公会建设",
       panelViewOrder: "页签顺序",
@@ -146,7 +144,6 @@
       interfaceSettingsHint: "调整一键填充范围和插件页面；修改会立即在本机生效。",
       openInterfaceSettings: "打开设置",
       closeInterfaceSettings: "返回上一页",
-      backFromSettings: "返回",
       shrineAutofillRange: "一键填充范围",
       shrineAutofillRangeHint: "取消勾选后，一键填充不会新增或更新该神龛；已有计划不会删除。",
       settingsShrinesLoading: "正在读取可配置的公会神龛…",
@@ -159,17 +156,11 @@
       showConstructionView: "显示公会建设页签",
       showTrialHistoryView: "显示历史试炼数据页签",
       showTrialHistoryViewHint: "默认开启。隐藏页签后，历史记录和自动保存不受影响，可随时重新开启。",
-      trialHistoryViewShown: "已显示历史试炼数据页签。",
-      trialHistoryViewHidden: "已隐藏历史试炼数据页签；历史记录和自动保存不受影响。",
       showConstructionViewHint: "默认开启。关闭后隐藏页签；施工计划仍会保留，可随时重新开启。",
       settingsSaved: "设置已保存。",
       settingsSaveFailed: "设置已生效，但未能保存；刷新页面后可能恢复。",
-      constructionViewShown: "已显示公会建设页面。",
-      constructionViewHidden: "已隐藏公会建设页面；施工计划仍已保留。",
-      constructionReadOnly: "管理员规划工具 · 只计算，不会执行建筑升级",
       guildPointBudget: "可用公会点数",
       manualBudget: "手工预算",
-      budgetOptional: "留空使用游戏当前可用点数",
       invalidGuildPointBudget: "请输入不小于 0 的整数。",
       guildPointTrend: "每周公会点数",
       guildPointOverview: "公会点数与预算",
@@ -185,8 +176,6 @@
       guildPointStartingBalance: "自定起始点数",
       guildPointFollowBalance: "跟随游戏余额",
       guildPointStartingBalanceHint: "选填；清空后使用当前可用点数。",
-      guildPointStartingBalanceCompactHint: "留空跟随游戏点数",
-      guildPointPlanningWeeksCompactHint: "0 = 当前；1 = 含本周剩余",
       guildPointTrendHint: "点数保存在本机；使用最近有效周做线性回归",
       guildPointAutoSaved: "自动保存",
       guildPointSavedSnapshot: "已保存快照",
@@ -212,14 +201,8 @@
       remainingCurrentWeekGuildPoints: "本周预计剩余",
       guildPointSourcePartial: "游戏追踪",
       guildPointCsvPartial: "游戏追踪",
-      guildPointMethodMean: "近期均值",
-      guildPointMethodLinear: "线性回归",
-      guildPointMethodHistorical: "历史均值参考",
       guildPointForecastEvidence:
         "回看 {count} 周：已确认 {reliable} 周、游戏追踪 {partial} 周；自动估算 {estimated} 周不参与。当前采用{method}，追踪零值需手动确认后参与。",
-      guildPointForecastDetails: "预测依据与限制",
-      guildPointHelpHistorical: "已核实历史周不足，当前使用历史均值作参考。",
-      guildPointHelpInsufficient: "当前采用近期均值；有效回测 {count}/3，暂不使用趋势法。",
       guildPointHelpEvaluated: "当前采用{method}，已对 {count} 个历史周进行回测。",
       guildPointHelpDataTitle: "使用哪些记录",
       guildPointHelpData:
@@ -248,7 +231,6 @@
       trialHelpMissingBody:
         "缺失值或无人有非零数值时显示 —。汇总平均值排除零值；总量和中位数保留已知零值。\n显示开关只影响页面，不改变历史记录或导出数据。",
       trialHelpOverviewPreview: "参试次数与人均倍数仅使用已采集的游戏记录。",
-      trialHelpOverviewScope: "统计范围与计算方式",
       trialHelpRankingPreview: "参试次数、人均倍数和入会时间各有独立统计口径。",
       trialHelpCounts: "参试次数如何计算",
       trialHelpRankingAverage: "人均倍数与样本数",
@@ -283,7 +265,6 @@
       manualGuildPointHint:
         "灰色占位数由全部已有有效周做线性回归补齐；不足两周保持空缺，补充值不参与拟合。修改游戏追踪值需先确认警告。清空后保存：原追踪值为 0 时改为自动补充，非零时恢复原值；直接填写 0 则保留零值。当前周仅供查看。",
       manualGuildPointHistoryEmpty: "尚无已结束的试炼周可填写。",
-      guildPointManualWeekOption: "{week} 开始",
       guildPointSourceTracked: "游戏追踪",
       guildPointSourceTrackedEditing: "待保存更正",
       guildPointSourceManual: "手动录入",
@@ -339,7 +320,6 @@
       affordableUpgrades: "预算可完成",
       remainingPoints: "预算剩余",
       overBudgetBy: "超出预算",
-      constructionPlanScale: "{buildings} 座 · {steps} 级",
       constructionBudgetEmptySummary: "添加建筑后显示预算可执行范围。",
       constructionNoBudgetSummary: "未设置预算 · 共 {total} 次升级",
       constructionBudgetAllFit: "预算覆盖全部 {total} 次升级。",
@@ -358,11 +338,7 @@
       searchBuildings: "搜索建筑",
       currentLevel: "当前等级",
       buildingPlanCost: "计划成本",
-      buildingEditor: "建筑计划编辑器",
-      selectBuildingPrompt: "请选择一座建筑。",
       buildingMaxLevel: "已满级",
-      notPlanned: "未计划",
-      buildingTileLabel: "{building}，当前 {current} 级，目标 {target}",
       buildingTileAddLabel: "添加 {building}，当前 {current} 级",
       buildingTileDefaultZeroLabel: "添加 {building}，当前 0 级",
       buildingTilePlannedLabel: "定位到 {building} 的施工行，目标 {target} 级",
@@ -371,9 +347,6 @@
       buildingRemovedFromPlan: "已将 {building} 移出施工计划。",
       buildingTargetUpdated: "{building} 的目标已更新为 {target} 级。",
       buildingPlansReconciled: "已按实时等级调整 {adjusted} 项计划，并移除 {removed} 项已完成计划。",
-      addOneLevel: "加 1 级",
-      addFiveLevels: "加 5 级",
-      removeBuildingPlan: "移出计划",
       movePlanUp: "将 {building} 提前一位",
       movePlanDown: "将 {building} 延后一位",
       constructionQueue: "施工计划",
@@ -382,7 +355,6 @@
       dragConstructionPlan: "调整 {building} 的施工顺序",
       constructionQueueEmptyTitle: "施工计划为空",
       constructionQueueEmpty: "选择“添加建筑”开始规划。",
-      constructionBudgetCutoff: "预算截止线 · 剩余 {count}",
       constructionGroupBudgetCutoff: "预算可升至 {level} 级 · 下一等级还差 {count}",
       constructionBudgetUnbudgeted: "待预算",
       constructionWithinBudget: "预算内",
@@ -396,7 +368,6 @@
       collapseBuildingSteps: "收起 {building} 的逐级费用",
       removeBuildingFromPlan: "将 {building} 移出施工计划",
       buildingLevelsCoverage: "已读取 {known}/{total}",
-      missingBuildingCost: "{building} 缺少 {level} 级费用，未计入总成本。",
       moreConstructionActions: "更多施工计划操作",
       clearBuildingPlans: "清空施工计划",
       undoClearBuildingPlans: "撤销清空",
@@ -407,7 +378,6 @@
       noBuildingMatches: "没有符合筛选条件的建筑。",
       buildingPlanCleared: "已清空 {count} 项施工计划。",
       buildingPlanRestored: "已恢复 {count} 项施工计划。",
-      buildingPlanReordered: "施工顺序已保存。",
       buildingPlanMovedToPosition: "{building} 已移至第 {position} 项，共 {total} 项。",
       constructionOrder: "顺序",
       fromLevel: "起始等级",
@@ -555,12 +525,10 @@
       trialScreenshotExit: "退出隐藏玩家名",
       trialScreenshotHint: "仅隐藏历史试炼页面的玩家名；导出 JSON 保留原名。刷新游戏后关闭。",
       trialAnonymousPlayer: "玩家 {number}",
-      trialGuide: "说明",
       trialDisplayNotice:
         "目前提供数据收集、展示及基础汇总。如需进一步分析，可导出数据交给 AI，并说明你希望了解的问题或呈现的效果。",
       trialFeedbackNotice:
         "也欢迎加入 QQ 群 437320340，分享你与 AI 的分析对话或结果，帮助我了解大家的实际需求，为后续开发提供参考。感谢你的支持！",
-      trialDisplaySettings: "显示设置",
       trialMemberColumns: "成员列表 · 列管理",
       trialColumnsCount: "生活 {skilling}/5 列 · 战斗 {combat}/11 列",
       trialColumnsHint: "逐项切换，即时生效。所有历史成员表共用，仅保存在本机。",
@@ -579,7 +547,6 @@
       trialColumnsEmpty: "当前成员表的列已全部隐藏，可在上方列管理中重新打开。",
       trialDisplaySaveFailed: "设置未能保存，当前页面已生效；重新打开页面后可能恢复默认。",
       trialOverview: "项目总体概览",
-      trialKnownCoverage: "{field}：已知 {count}/{total} 人，汇总仅含已知值。",
       trialPartialShare: "部分指标不完整：总量占比仅按该项已知值计算，人均基准仅按该项已知且大于 0 的成员计算。",
       trialField_combatShare: "战斗总量占比",
       trialField_combatMultiple: "战斗相对人均",
@@ -611,7 +578,6 @@
       trialOverviewAverage: "平均相对人均",
       trialOverviewTotal: "总相对人均",
       trialOverviewAllProjects: "全部项目",
-      trialOverviewMethod: "统计口径",
       trialOverviewHelp:
         "仅统计本地保存的游戏采集记录，不含手动整理记录。每参与一个项目计 1 次，含零贡献；0 次表示没有采集到参试记录。各项人均仅计入该项数值大于 0 的成员。\n生活按工作量除以该场人均；战斗将伤害、治疗、承伤的有效人均倍数直接相加，再对同项目各场倍数等权平均。\n总相对人均为有效场次倍数之和；全部项目行汇总次数和倍数，平均值按有效场次加权。1× 为人均水平；缺失值和零分母跳过，无有效倍数显示 —。",
       trialRankingJoinedAt: "入会时间排行",
@@ -773,7 +739,6 @@
       trialProfileTimeout: "资料查询超时，可点击刷新资料重试。",
       trialProfileMismatch: "返回的资料与历史角色 ID 不一致，未展示。",
       trialPlayerEmpty: "暂无该玩家的参试记录。",
-      trialProfileGuild: "公会",
       trialProfileTotalLevel: "总等级",
       trialProfileCombatLevel: "战斗等级",
       trialProfileJoinedAt: "入会时间",
@@ -959,7 +924,6 @@
       inventoryUnavailable: "Backpack inventory is unavailable; the gap assumes you own 0 items.",
       noCreditPrice: "No usable market price for: {items}.",
       costSummary: "Cost summary",
-      inventoryAndMissing: "Owned {owned} · Missing {missing}",
       inventory: "Owned {count}",
       missingCount: "Missing {count}",
       inventoryNotRead: "Inventory unavailable",
@@ -1000,8 +964,6 @@
       snapshotFailed: "The public market snapshot failed to load, so the gold cost is not estimated yet.",
       panelTitle: "Guild Assistant",
       creditValue: "Credit value",
-      creditValueHint:
-        "Compare public market costs for the target amount; the first item is the current best exchange.",
       shrineUpgrade: "Shrine upgrades",
       guildConstruction: "Guild construction",
       panelViewOrder: "Tab order",
@@ -1010,7 +972,6 @@
         "Choose what batch fill includes and which plugin pages are visible. Changes apply locally.",
       openInterfaceSettings: "Open settings",
       closeInterfaceSettings: "Back to previous page",
-      backFromSettings: "Back",
       shrineAutofillRange: "Batch-fill scope",
       shrineAutofillRangeHint:
         "Clear an item to stop batch fill from adding or updating it. Existing plans are never deleted.",
@@ -1025,18 +986,12 @@
       showTrialHistoryView: "Show Trial history",
       showTrialHistoryViewHint:
         "On by default. Hiding the tab keeps history and automatic saving active; you can show it again anytime.",
-      trialHistoryViewShown: "The Trial history tab is now visible.",
-      trialHistoryViewHidden: "The Trial history tab is hidden; history and automatic saving are unaffected.",
       showConstructionViewHint:
         "On by default. Turning this off hides the tab but keeps every construction plan for later.",
       settingsSaved: "Settings saved.",
       settingsSaveFailed: "The change is active but could not be saved; it may reset after a page refresh.",
-      constructionViewShown: "The Guild construction page is now visible.",
-      constructionViewHidden: "The Guild construction page is hidden; its plans are still saved.",
-      constructionReadOnly: "Admin planning tool · calculates only and never upgrades buildings",
       guildPointBudget: "Available guild points",
       manualBudget: "Manual budget",
-      budgetOptional: "Leave blank to use the current points read from the game",
       invalidGuildPointBudget: "Enter a whole number of 0 or more.",
       guildPointTrend: "Weekly Guild Points",
       guildPointOverview: "Guild points & budget",
@@ -1052,8 +1007,6 @@
       guildPointStartingBalance: "Custom starting points",
       guildPointFollowBalance: "Use game balance",
       guildPointStartingBalanceHint: "Optional. Clear to use the available game balance.",
-      guildPointStartingBalanceCompactHint: "Blank uses game balance",
-      guildPointPlanningWeeksCompactHint: "0 = now; 1 = rest of this week",
       guildPointTrendHint: "Points stay local; linear regression uses recent valid weeks",
       guildPointAutoSaved: "Auto-saved",
       guildPointSavedSnapshot: "Saved snapshot",
@@ -1085,14 +1038,8 @@
       remainingCurrentWeekGuildPoints: "This week: expected remainder",
       guildPointSourcePartial: "Game tracked",
       guildPointCsvPartial: "Game tracked",
-      guildPointMethodMean: "recent mean",
-      guildPointMethodLinear: "linear regression",
-      guildPointMethodHistorical: "historical-average reference",
       guildPointForecastEvidence:
         "Lookback: {count} weeks; {reliable} confirmed, {partial} game tracked. Excludes {estimated} estimated weeks. Method: {method}. Tracked zeros require manual confirmation.",
-      guildPointForecastDetails: "Forecast basis and limits",
-      guildPointHelpHistorical: "Too few verified past weeks; using the historical average as a reference.",
-      guildPointHelpInsufficient: "Using the recent mean; {count}/3 valid evaluations, so no trend fitting yet.",
       guildPointHelpEvaluated: "Using {method}, evaluated against {count} past weeks.",
       guildPointHelpDataTitle: "Which records are used",
       guildPointHelpData:
@@ -1121,7 +1068,6 @@
       trialHelpMissingBody:
         "Missing values or no positive contributors show —. Summary averages exclude zeros; totals and medians retain known zeros.\nDisplay settings affect the page only, without changing records or exported data.",
       trialHelpOverviewPreview: "Participation counts and average multiples use collected game records only.",
-      trialHelpOverviewScope: "Scope and calculation",
       trialHelpRankingPreview: "Participation, average multiples and joining times each use separate rules.",
       trialHelpCounts: "Participation counts",
       trialHelpRankingAverage: "Average multiples and sample counts",
@@ -1157,7 +1103,6 @@
       manualGuildPointHint:
         "Gray placeholders use linear regression over all available valid weeks. Fewer than two weeks leave gaps; filled values never train the model. Confirm the warning before editing tracked values. Clear and save to auto-fill an original tracked zero, or restore a nonzero original. Entering 0 keeps a zero value. The current week is read-only.",
       manualGuildPointHistoryEmpty: "There are no completed trial weeks to enter yet.",
-      guildPointManualWeekOption: "Starting {week}",
       guildPointSourceTracked: "Game tracked",
       guildPointSourceTrackedEditing: "Correction not saved",
       guildPointSourceManual: "Manual",
@@ -1219,7 +1164,6 @@
       affordableUpgrades: "Budget covers",
       remainingPoints: "Budget remaining",
       overBudgetBy: "Over budget",
-      constructionPlanScale: "{buildings} buildings · {steps} levels",
       constructionBudgetEmptySummary: "Add a building to see what the budget can cover.",
       constructionNoBudgetSummary: "No budget set · {total} upgrades planned",
       constructionBudgetAllFit: "The budget covers all {total} upgrades.",
@@ -1238,11 +1182,7 @@
       searchBuildings: "Search buildings",
       currentLevel: "Current level",
       buildingPlanCost: "Plan cost",
-      buildingEditor: "Building plan editor",
-      selectBuildingPrompt: "Select a building.",
       buildingMaxLevel: "Maximum level",
-      notPlanned: "Not planned",
-      buildingTileLabel: "{building}, current level {current}, target {target}",
       buildingTileAddLabel: "Add {building}, current level {current}",
       buildingTileDefaultZeroLabel: "Add {building}, current level 0",
       buildingTilePlannedLabel: "Go to {building} in the plan, target level {target}",
@@ -1251,9 +1191,6 @@
       buildingRemovedFromPlan: "{building} removed from the construction plan.",
       buildingTargetUpdated: "{building}'s target is now level {target}.",
       buildingPlansReconciled: "Live levels adjusted {adjusted} plan(s) and removed {removed} completed plan(s).",
-      addOneLevel: "Add 1 level",
-      addFiveLevels: "Add 5 levels",
-      removeBuildingPlan: "Remove from plan",
       movePlanUp: "Move {building} one position earlier",
       movePlanDown: "Move {building} one position later",
       constructionQueue: "Construction plan",
@@ -1262,7 +1199,6 @@
       dragConstructionPlan: "Reorder {building}",
       constructionQueueEmptyTitle: "Your construction plan is empty",
       constructionQueueEmpty: "Choose Add building to start planning.",
-      constructionBudgetCutoff: "Budget cutoff · {count} remaining",
       constructionGroupBudgetCutoff: "Budget reaches level {level} · next level needs {count} more",
       constructionBudgetUnbudgeted: "No budget",
       constructionWithinBudget: "Within budget",
@@ -1276,7 +1212,6 @@
       collapseBuildingSteps: "Collapse per-level costs for {building}",
       removeBuildingFromPlan: "Remove {building} from the construction plan",
       buildingLevelsCoverage: "Levels loaded: {known}/{total}",
-      missingBuildingCost: "{building} is missing its level {level} cost and is excluded from the total.",
       moreConstructionActions: "More construction plan actions",
       clearBuildingPlans: "Clear construction plan",
       undoClearBuildingPlans: "Undo clear",
@@ -1287,7 +1222,6 @@
       noBuildingMatches: "No buildings match these filters.",
       buildingPlanCleared: "Cleared {count} construction plan item(s).",
       buildingPlanRestored: "Restored {count} construction plan item(s).",
-      buildingPlanReordered: "Construction order saved.",
       buildingPlanMovedToPosition: "{building} moved to item {position} of {total}.",
       constructionOrder: "Order",
       fromLevel: "From level",
@@ -1443,12 +1377,10 @@
       trialScreenshotHint:
         "Hides player names in trial history only. JSON exports keep original names. Resets on game reload.",
       trialAnonymousPlayer: "Player {number}",
-      trialGuide: "Help",
       trialDisplayNotice:
         "This feature collects and displays data with basic summaries. For further analysis, export your data and share it with an AI, explaining the questions you want answered or the results you would like to see.",
       trialFeedbackNotice:
         "You are also welcome to join QQ group 437320340 and share your AI conversations or results. This helps me understand what you need and plan future development. Thank you for your support!",
-      trialDisplaySettings: "Display settings",
       trialMemberColumns: "Member table · Columns",
       trialColumnsCount: "Skilling {skilling}/5 · Combat {combat}/11",
       trialColumnsHint: "Changes apply instantly to all historical member tables. Saved on this device.",
@@ -1467,7 +1399,6 @@
       trialColumnsEmpty: "All columns are hidden. Turn columns back on using the column manager above.",
       trialDisplaySaveFailed: "Settings apply to this page but could not be saved. Reopening may restore defaults.",
       trialOverview: "Trial overview",
-      trialKnownCoverage: "{field}: known for {count}/{total} members; summary uses known values only.",
       trialPartialShare:
         "Some metrics are incomplete. Shares use known values; each per-member average uses only members with a known positive value for that metric.",
       trialField_combatShare: "Combat share of total",
@@ -1500,7 +1431,6 @@
       trialOverviewAverage: "Avg. multiple",
       trialOverviewTotal: "Total multiple",
       trialOverviewAllProjects: "All trials",
-      trialOverviewMethod: "Calculation",
       trialOverviewHelp:
         "Uses locally saved game captures, excluding manual records. Each project attended counts once, including zero contributions; 0 means no captured participation. Each per-member average includes only members with a positive value for that metric.\nSkilling uses work divided by that trial’s average. Combat sums the valid damage, healing and damage-taken multiples first. Multiples for each project are then averaged equally across trials.\nTotal multiple sums valid trial multiples. The All trials row sums participation counts and multiples, averaging across valid samples rather than project averages. 1× is the per-person average. Missing values and zero denominators are skipped; no valid multiple shows —.",
       trialRankingJoinedAt: "Guild joining order",
@@ -1684,7 +1614,6 @@
       trialProfileTimeout: "Profile request timed out. Use Refresh profile to try again.",
       trialProfileMismatch: "The returned character ID does not match this historical player.",
       trialPlayerEmpty: "No trial records for this player.",
-      trialProfileGuild: "Guild",
       trialProfileTotalLevel: "Total level",
       trialProfileCombatLevel: "Combat level",
       trialProfileJoinedAt: "Joined guild",
@@ -1827,17 +1756,27 @@
     );
   }
 
+  const localizerCache = new Map();
+
   function createLocalizer(locale) {
     const normalizedLocale = normalizeLocale(locale);
+    if (localizerCache.has(normalizedLocale)) return localizerCache.get(normalizedLocale);
     const strings = STRINGS[normalizedLocale];
+    const numberFormatters = new Map();
     function t(key, values) {
       return interpolate(strings[key] || STRINGS.en[key] || key, values);
     }
     function number(value, digits) {
       if (value === null || value === undefined || !Number.isFinite(value)) return "-";
-      return new Intl.NumberFormat(normalizedLocale, {
-        maximumFractionDigits: digits === undefined ? 0 : digits
-      }).format(value);
+      const maxDigits = digits === undefined ? 0 : digits;
+      let formatter = numberFormatters.get(maxDigits);
+      if (!formatter) {
+        formatter = new Intl.NumberFormat(normalizedLocale, {
+          maximumFractionDigits: maxDigits
+        });
+        numberFormatters.set(maxDigits, formatter);
+      }
+      return formatter.format(value);
     }
     function quantity(key, count) {
       const formatted = number(count);
@@ -1855,7 +1794,9 @@
     function itemName(itemHrid) {
       return ITEM_NAMES[normalizedLocale][itemHrid] || "";
     }
-    return { locale: normalizedLocale, t, number, quantity, itemName };
+    const instance = { locale: normalizedLocale, t, number, quantity, itemName };
+    localizerCache.set(normalizedLocale, instance);
+    return instance;
   }
 
   return { STRINGS, ITEM_NAMES, supportedLocale, resolveLocaleCandidates, normalizeLocale, createLocalizer };

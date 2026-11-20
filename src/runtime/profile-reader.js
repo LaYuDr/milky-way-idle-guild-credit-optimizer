@@ -123,8 +123,13 @@
         try {
           controller.handleViewProfile(characterName);
         } catch (_) {
+          clearTimeout(entry.timeout);
+          clearTimeout(entry.cleanup);
+          hook.pending.delete(key);
+          restore(controller, hook);
           entry.timedOut = true;
           notify(entry, { status: "unavailable" });
+          return false;
         }
         return true;
       } catch (_) {

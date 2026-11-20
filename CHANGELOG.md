@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.83] - 2026-11-20
+
+### Changed
+
+- Optimized runtime performance, caching, memory bounds, storage resilience, browser test concurrency/progress, and release/CI speed.
+
 ## [1.2.82] - 2026-11-19
 
 ### Changed

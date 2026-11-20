@@ -895,27 +895,9 @@
   // Absence requires both membership evidence and a completely captured category.
   function playerRankings(records) {
     const captured = [...new Map(records.filter(isGameCapture).map((record) => [record.key, record])).values()];
-    const players = new Map(participationRankings(captured).map((player) => [player.key, player]));
+    const players = new Map();
     const guilds = new Map();
     const weeks = new Map();
-    for (const record of captured) {
-      const guildKey = record.guildId ?? "";
-      if (!guilds.has(guildKey)) guilds.set(guildKey, { players: new Set(), evidence: new Map() });
-      const guild = guilds.get(guildKey);
-      for (const row of record.rows) {
-        const identity = memberIdentity(record, row);
-        guild.players.add(JSON.stringify([identity.id === null ? "name" : "id", identity.id ?? identity.name]));
-      }
-      for (const entry of record.membershipEvidence || []) {
-        const key = JSON.stringify(["id", entry.characterId]);
-        guild.players.add(key);
-        guild.evidence.set(key, mergeMembershipEvidence(guild.evidence.get(key) || [], [entry]));
-        if (!players.has(key)) players.set(key, { key, id: entry.characterId, name: entry.name, participations: 0 });
-      }
-      const weekKey = JSON.stringify([guildKey, record.weekStartAt ?? record.key]);
-      if (!weeks.has(weekKey)) weeks.set(weekKey, { guild, at: record.weekStartAt, records: [] });
-      weeks.get(weekKey).records.push(record);
-    }
     const bucket = () => ({
       count: 0,
       sampleCount: 0,
@@ -924,15 +906,85 @@
       unknownWeeks: 0,
       incomplete: false
     });
-    for (const player of players.values()) {
-      player.skilling = bucket();
-      player.combat = bucket();
-      for (const field of ["damageDealt", "healingDone", "premitigatedDamageTaken"]) player[field] = bucket();
+    const createPlayer = (key, id, name) => ({
+      key,
+      id,
+      name,
+      participations: 0,
+      skilling: bucket(),
+      combat: bucket(),
+      damageDealt: bucket(),
+      healingDone: bucket(),
+      premitigatedDamageTaken: bucket()
+    });
+    for (const record of captured) {
+      const guildKey = record.guildId ?? "";
+      let guild = guilds.get(guildKey);
+      if (!guild) {
+        guild = { players: new Set(), rawEvidence: new Map(), evidence: new Map() };
+        guilds.set(guildKey, guild);
+      }
+      const seenPlayers = new Set();
+      for (const row of record.rows) {
+        const identity = memberIdentity(record, row);
+        const key = JSON.stringify([identity.id === null ? "name" : "id", identity.id ?? identity.name]);
+        guild.players.add(key);
+        if (identity.id === null && !identity.name) continue;
+        if (seenPlayers.has(key)) continue;
+        seenPlayers.add(key);
+        let player = players.get(key);
+        if (!player) {
+          player = createPlayer(key, identity.id, identity.name);
+          players.set(key, player);
+        } else if (!player.name && identity.name) {
+          player.name = identity.name;
+        }
+        player.participations += 1;
+      }
+      for (const entry of record.membershipEvidence || []) {
+        const key = JSON.stringify(["id", entry.characterId]);
+        guild.players.add(key);
+        let list = guild.rawEvidence.get(key);
+        if (!list) {
+          list = [];
+          guild.rawEvidence.set(key, list);
+        }
+        list.push(entry);
+        if (!players.has(key)) players.set(key, createPlayer(key, entry.characterId, entry.name));
+      }
+      const weekKey = JSON.stringify([guildKey, record.weekStartAt ?? record.key]);
+      if (!weeks.has(weekKey)) weeks.set(weekKey, { guild, at: record.weekStartAt, records: [] });
+      weeks.get(weekKey).records.push(record);
     }
+    for (const guild of guilds.values()) {
+      for (const [key, entries] of guild.rawEvidence) {
+        guild.evidence.set(key, mergeMembershipEvidence([], entries));
+      }
+      guild.rawEvidence = null;
+    }
+    const scopes = ["skilling", "combat", "damageDealt", "healingDone", "premitigatedDamageTaken"];
     for (const week of weeks.values()) {
       const attendees = new Map(
         participationRankings(week.records, { adjustCombatDamageTaken: true }).map((player) => [player.key, player])
       );
+      const kindMeta = Object.create(null);
+      for (const kind of ["skilling", "combat"]) {
+        const category = week.records.filter((record) => record.kind === kind);
+        const expected = [...new Set(week.records.flatMap((record) => record.weekTrials?.[kind] || []))];
+        const recordedHrids = new Set(category.map((record) => record.trialHrid));
+        const appearedKeys = new Set();
+        for (const record of category) {
+          for (const row of record.rows) {
+            const identity = memberIdentity(record, row);
+            appearedKeys.add(JSON.stringify([identity.id === null ? "name" : "id", identity.id ?? identity.name]));
+          }
+        }
+        kindMeta[kind] = {
+          active: category.length > 0 || expected.length > 0,
+          complete: expected.length > 0 && expected.every((hrid) => recordedHrids.has(hrid)),
+          appearedKeys
+        };
+      }
       for (const key of week.guild.players) {
         const player = players.get(key);
         if (!player) continue;
@@ -942,24 +994,15 @@
           attendance || evidence.some((entry) => entry.joinedAt < week.at && entry.observedAt >= week.at);
         // Exclude weeks before the earliest documented joining, unless actual attendance proves otherwise.
         if (!eligible && evidence.length && evidence.every((entry) => entry.joinedAt >= week.at)) continue;
-        for (const scope of ["skilling", "combat", "damageDealt", "healingDone", "premitigatedDamageTaken"]) {
-          const kind = scope === "skilling" ? "skilling" : "combat";
-          const category = week.records.filter((record) => record.kind === kind);
-          const expected = [...new Set(week.records.flatMap((record) => record.weekTrials?.[kind] || []))];
-          if (!category.length && !expected.length) continue;
+        for (const scope of scopes) {
+          const meta = kindMeta[scope === "skilling" ? "skilling" : "combat"];
+          if (!meta.active) continue;
           const result = player[scope];
           const actual = attendance?.[scope];
-          const appeared = category.some((record) =>
-            record.rows.some((row) => {
-              const identity = memberIdentity(record, row);
-              return identity.id === player.id && (player.id !== null || identity.name === player.name);
-            })
-          );
+          const appeared = meta.appearedKeys.has(key);
           // Attendance samples are independent of the eligible-week averaging denominator.
           if (appeared) result.sampleCount += 1;
-          const complete =
-            expected.length > 0 && expected.every((hrid) => category.some((record) => record.trialHrid === hrid));
-          const score = actual?.average ?? (!appeared && eligible && complete ? 0 : null);
+          const score = actual?.average ?? (!appeared && eligible && meta.complete ? 0 : null);
           if (score === null) {
             result.unknownWeeks += 1;
             result.incomplete = true;
@@ -974,26 +1017,46 @@
     // Flag gaps before/between saved weeks without inventing zero contributions.
     for (const guild of guilds.values()) {
       const guildWeeks = [...weeks.values()].filter((week) => week.guild === guild && Number.isFinite(week.at));
+      const kindDates = Object.create(null);
+      for (const kind of ["skilling", "combat"]) {
+        const dates = [
+          ...new Set(
+            guildWeeks.filter((week) => week.records.some((record) => record.kind === kind)).map((week) => week.at)
+          )
+        ];
+        kindDates[kind] = dates.length ? { dates, latest: Math.max(...dates) } : null;
+      }
       for (const [key, evidence] of guild.evidence) {
         const player = players.get(key);
-        for (const scope of ["skilling", "combat", "damageDealt", "healingDone", "premitigatedDamageTaken"]) {
-          const kind = scope === "skilling" ? "skilling" : "combat";
-          const dates = [
-            ...new Set(
-              guildWeeks.filter((week) => week.records.some((record) => record.kind === kind)).map((week) => week.at)
-            )
-          ];
-          if (!dates.length) continue;
-          const latest = Math.max(...dates);
+        for (const kind of ["skilling", "combat"]) {
+          const info = kindDates[kind];
+          if (!info) continue;
+          let hasGap = false;
           for (const entry of evidence) {
             const first = Math.max(
               config.GUILD_TRIAL_FIRST_START_AT,
               config.GUILD_TRIAL_FIRST_START_AT +
                 (Math.floor((entry.joinedAt - config.GUILD_TRIAL_FIRST_START_AT) / WEEK_MS) + 1) * WEEK_MS
             );
-            const last = Math.min(latest, entry.observedAt);
+            const last = Math.min(info.latest, entry.observedAt);
             const expected = Math.max(0, Math.floor((last - first) / WEEK_MS) + 1);
-            if (dates.filter((at) => at >= first && at <= last).length < expected) player[scope].incomplete = true;
+            let covered = 0;
+            for (const at of info.dates) {
+              if (at >= first && at <= last) covered += 1;
+            }
+            if (covered < expected) {
+              hasGap = true;
+              break;
+            }
+          }
+          if (!hasGap) continue;
+          if (kind === "skilling") {
+            player.skilling.incomplete = true;
+          } else {
+            player.combat.incomplete = true;
+            player.damageDealt.incomplete = true;
+            player.healingDone.incomplete = true;
+            player.premitigatedDamageTaken.incomplete = true;
           }
         }
       }
@@ -1126,13 +1189,17 @@
             ? memberLevel(record, row)
             : metricValue(record, row, ["workShare", "workMultiple"].includes(sort.field) ? "workDone" : sort.field);
     const direction = sort.direction === "asc" ? 1 : -1;
-    return result.sort((a, b) => {
-      const left = value(a),
-        right = value(b);
-      // Unknown values stay last in either direction; equal values retain source order.
-      if (left === null || right === null) return left === right ? 0 : left === null ? 1 : -1;
-      return direction * (sort.field === "member" ? memberCollator.compare(left, right) : left - right);
-    });
+    const isMemberField = sort.field === "member";
+    return result
+      .map((entry) => ({ entry, key: value(entry) }))
+      .sort((a, b) => {
+        const left = a.key,
+          right = b.key;
+        // Unknown values stay last in either direction; equal values retain source order.
+        if (left === null || right === null) return left === right ? 0 : left === null ? 1 : -1;
+        return direction * (isMemberField ? memberCollator.compare(left, right) : left - right);
+      })
+      .map((item) => item.entry);
   }
 
   function displayRows(record, sort = record.kind === "skilling" ? { field: "workDone", direction: "desc" } : null) {

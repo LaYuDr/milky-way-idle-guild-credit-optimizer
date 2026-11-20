@@ -203,6 +203,7 @@ test("缺少可选初始化字段时复用解压结果，内容变化和损坏�
   let raw = lz.compressToUTF16(JSON.stringify({ itemDetailMap: { "/items/beast_hide": { name: "Hide" } } }));
   const sandbox = {
     window: {},
+    MwiGuildStorageLZ: lz,
     JSON: {
       parse(text) {
         parses += 1;

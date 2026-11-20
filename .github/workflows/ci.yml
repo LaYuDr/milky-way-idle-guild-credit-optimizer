@@ -32,12 +32,24 @@ jobs:
         id: checks
         run: npm run check:ci
 
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
       - name: Install Chromium for local fixtures
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
+
+      - name: Install Chromium system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
 
       - name: Smoke test browser integration
         id: browser
-        run: npm run test:browser -- --suite sidebar-startup,construction-snapshot,token-guide
+        run: npm run test:browser -- --suite sidebar-startup,construction-snapshot,token-guide,runtime-contracts
 
       - name: Keep failed check logs
         if: failure() && steps.checks.outcome == 'failure' && steps.checks.outputs.report-directory != ''

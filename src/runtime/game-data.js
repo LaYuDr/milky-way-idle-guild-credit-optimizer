@@ -1,8 +1,10 @@
 (function (root, factory) {
-  const api = factory();
+  const lz =
+    typeof module !== "undefined" && module.exports ? require("../vendor/lz-string.js") : root.MwiGuildStorageLZ;
+  const api = factory(lz);
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.MwiGuildCreditGameData = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (lz) {
   "use strict";
 
   function marketplaceSnapshotUrls(location, snapshotOrigins, snapshotPath) {
@@ -87,81 +89,7 @@
     function decompressFromUtf16(compressed) {
       if (compressed == null) return "";
       if (compressed === "") return null;
-      const dictionary = [0, 1, 2];
-      let next;
-      let enlargeIn = 4;
-      let dictionarySize = 4;
-      let numBits = 3;
-      let entry = "";
-      const result = [];
-      let dataValue = compressed.charCodeAt(0) - 32;
-      let dataPosition = 16384;
-      let dataIndex = 1;
-
-      const readBits = (count) => {
-        let value = 0;
-        let bit = 1;
-        for (let power = 1, maxPower = 1 << count; power !== maxPower; power <<= 1) {
-          const residue = dataValue & dataPosition;
-          dataPosition >>= 1;
-          if (dataPosition === 0) {
-            dataPosition = 16384;
-            dataValue = dataIndex < compressed.length ? compressed.charCodeAt(dataIndex) - 32 : 0;
-            dataIndex += 1;
-          }
-          if (residue > 0) value |= bit;
-          bit <<= 1;
-        }
-        return value;
-      };
-
-      const firstToken = readBits(2);
-      if (firstToken === 0) entry = String.fromCharCode(readBits(8));
-      else if (firstToken === 1) entry = String.fromCharCode(readBits(16));
-      else return "";
-
-      dictionary[3] = entry;
-      let previous = entry;
-      result.push(entry);
-
-      while (true) {
-        if (dataIndex > compressed.length) return "";
-        const token = readBits(numBits);
-        if (token === 0) {
-          dictionary[dictionarySize] = String.fromCharCode(readBits(8));
-          dictionarySize += 1;
-          enlargeIn -= 1;
-          next = dictionarySize - 1;
-        } else if (token === 1) {
-          dictionary[dictionarySize] = String.fromCharCode(readBits(16));
-          dictionarySize += 1;
-          enlargeIn -= 1;
-          next = dictionarySize - 1;
-        } else if (token === 2) {
-          return result.join("");
-        } else {
-          next = token;
-        }
-
-        if (enlargeIn === 0) {
-          enlargeIn = 1 << numBits;
-          numBits += 1;
-        }
-        if (dictionary[next]) entry = dictionary[next];
-        else if (next === dictionarySize) entry = previous + previous.charAt(0);
-        else return null;
-
-        result.push(entry);
-        dictionary[dictionarySize] = previous + entry.charAt(0);
-        dictionarySize += 1;
-        enlargeIn -= 1;
-        previous = entry;
-
-        if (enlargeIn === 0) {
-          enlargeIn = 1 << numBits;
-          numBits += 1;
-        }
-      }
+      return lz && typeof lz.decompressFromUTF16 === "function" ? lz.decompressFromUTF16(compressed) : null;
     }
 
     function hydrateLocalInitData() {
@@ -309,8 +237,10 @@
       return found;
     }
 
-    function scanMessage(value, depth) {
-      if (!value || typeof value !== "object" || depth > 8) return;
+    function scanMessage(value, depth, visited = new Set(), budget = { count: 0 }) {
+      if (!value || typeof value !== "object" || depth > 8 || visited.has(value) || budget.count >= 400) return;
+      visited.add(value);
+      budget.count += 1;
       setItemDetails(value.itemDetailMap || value.itemDetailDict);
       setGuildBuffDetails(value.guildBuffDetailMap || value.guildBuffDetailDict);
       setGuildBuffLevelsFrom(value);
@@ -321,7 +251,26 @@
       setGuildPointSummaryFrom(value);
       setGuildWeekStartAtFrom(value);
       setCharacterItems(value.characterItems);
-      for (const child of Object.values(value)) scanMessage(child, depth + 1);
+      if (Array.isArray(value)) {
+        for (const child of value) {
+          if (budget.count >= 400) break;
+          scanMessage(child, depth + 1, visited, budget);
+        }
+        return;
+      }
+      for (const [key, child] of Object.entries(value)) {
+        if (budget.count >= 400) break;
+        if (
+          key === "itemDetailMap" ||
+          key === "itemDetailDict" ||
+          key === "guildBuffDetailMap" ||
+          key === "guildBuffDetailDict" ||
+          key === "characterItems" ||
+          key === "endCharacterItems"
+        )
+          continue;
+        scanMessage(child, depth + 1, visited, budget);
+      }
     }
 
     function rememberLiveMarketUpdate(update, receivedAt) {
@@ -639,12 +588,16 @@
       return snapshotPrice(itemHrid, "b", enhancementLevel);
     }
 
-    function allConversions(creditItemHrid, options = {}) {
+    function ensureConversionSources() {
       // Prefer data captured from this game session. The persisted init payload is
       // only a fallback, so a previous game version cannot misclassify conversions.
       hydrateBridgeData();
       extractItemDetailsFromReact();
       if (!state.itemDetails) hydrateLocalInitData();
+    }
+
+    function allConversions(creditItemHrid, options = {}) {
+      if (!options._hydrated) ensureConversionSources();
       let conversions = state.conversionCache.get(creditItemHrid);
       if (!conversions) {
         conversions = core.conversionsFromItemDetails(state.itemDetails, creditItemHrid);
@@ -667,10 +620,12 @@
     }
 
     function creditConversionGroups(options) {
+      ensureConversionSources();
+      const hydratedOptions = { ...(options || {}), _hydrated: true };
       return CREDIT_TYPES.map(([creditItemHrid, color]) => ({
         creditItemHrid,
         color,
-        conversions: allConversions(creditItemHrid, options)
+        conversions: allConversions(creditItemHrid, hydratedOptions)
       }));
     }
 

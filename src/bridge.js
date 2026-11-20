@@ -120,6 +120,16 @@
       receivedAt,
       source: normalizedSource
     };
+    const bookKeys = Object.keys(bridge.marketOrderBooks);
+    if (bookKeys.length > 500) {
+      bookKeys.sort(
+        (left, right) =>
+          (bridge.marketOrderBooks[left]?.revision || 0) - (bridge.marketOrderBooks[right]?.revision || 0)
+      );
+      for (let index = 0; index < bookKeys.length - 400; index += 1) {
+        delete bridge.marketOrderBooks[bookKeys[index]];
+      }
+    }
     diagnostics.lastMarketItemHrid = update.itemHrid;
     diagnostics.lastMarketLevels = update.levels;
     diagnostics.lastMarketReceivedAt = receivedAt;
@@ -254,6 +264,13 @@
       try {
         if (Date.now() >= expires || controller.state?.character?.id !== characterId)
           return bridge.cancelPurchasePrefill();
+        if (
+          typeof page.document?.querySelector === "function" &&
+          !page.document.querySelector('[class*="MarketplacePanel_"]')
+        ) {
+          if (seenTarget) bridge.cancelPurchasePrefill();
+          return;
+        }
         const panel = findGameController("handleQuantityInputChanged", false);
         if (!panel) {
           if (seenTarget) bridge.cancelPurchasePrefill();
@@ -283,7 +300,7 @@
       } catch (_) {
         bridge.cancelPurchasePrefill();
       }
-    }, 100);
+    }, 180);
     return true;
   };
 
@@ -315,6 +332,7 @@
   });
   bridge.renderProfileTooltip = (...args) => profileTooltips?.render(...args) === true;
   bridge.clearProfileTooltip = (container) => profileTooltips?.clear(container);
+  bridge.disposeProfileTooltips = () => profileTooltips?.dispose();
 
   function levelRecordKey(record, fallbackKey) {
     if (record && typeof record === "object") {
@@ -463,17 +481,30 @@
     return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
   }
 
+  const SKIP_TRAVERSE_KEYS = new Set([
+    "itemDetailMap",
+    "itemDetailDict",
+    "guildBuffDetailMap",
+    "guildBuffDetailDict",
+    "characterItems",
+    "endCharacterItems"
+  ]);
+
   function keepGuildData(message) {
     if (!message || typeof message !== "object") return;
     const visited = new Set();
     const pending = [message];
+    let head = 0;
     let scanned = 0;
     let characterItemsChanged = false;
     let characterItemsSource = "";
-    const previousGuildBuffLevelsSignature = recordSignature(bridge.guildBuffLevels);
-    const previousGuildPointSummarySignature = recordSignature([bridge.guildPointSummary, bridge.guildWeekStartAt]);
-    while (pending.length && scanned < 400) {
-      const value = pending.pop();
+    let guildBuffLevelsTouched = false;
+    let guildPointSummaryTouched = false;
+    const initialGuildBuffLevels = bridge.guildBuffLevels;
+    const initialGuildPointSummary = bridge.guildPointSummary;
+    const initialGuildWeekStartAt = bridge.guildWeekStartAt;
+    while (head < pending.length && scanned < 400) {
+      const value = pending[head++];
       if (!value || typeof value !== "object" || visited.has(value)) continue;
       visited.add(value);
       scanned += 1;
@@ -525,19 +556,24 @@
       const lifetimeGuildPoints = Number(value.lifetimeGuildPoints);
       const guildPoints = Number(value.guildPoints);
       const guildWeekStartAt = weekStartTimestamp(value.currentWeekStartAt);
-      const guildId = String(value.guildID || value.guildId || value.id || bridge.guildPointSummary?.guildId || "");
       const hasGuildBalance =
         Number.isSafeInteger(lifetimeGuildPoints) &&
         lifetimeGuildPoints >= 0 &&
         Number.isSafeInteger(guildPoints) &&
         guildPoints >= 0;
+      const explicitGuildId =
+        value.guildID || value.guildId || ((hasGuildBalance || guildWeekStartAt || value.guildName) && value.id) || "";
+      const guildId = String(explicitGuildId || bridge.guildPointSummary?.guildId || "");
       const guildChanged =
         hasGuildBalance && bridge.guildPointSummary?.guildId && guildId && bridge.guildPointSummary.guildId !== guildId;
       const staleGuildWeek =
         !guildChanged && guildWeekStartAt && bridge.guildWeekStartAt && guildWeekStartAt < bridge.guildWeekStartAt;
       if (itemDetails && typeof itemDetails === "object") bridge.itemDetails = itemDetails;
       if (guildBuffDetails && typeof guildBuffDetails === "object") bridge.guildBuffDetails = guildBuffDetails;
-      if (guildBuffLevels && typeof guildBuffLevels === "object") bridge.guildBuffLevels = guildBuffLevels;
+      if (guildBuffLevels && typeof guildBuffLevels === "object") {
+        bridge.guildBuffLevels = guildBuffLevels;
+        guildBuffLevelsTouched = true;
+      }
       for (const guildShrineLevels of guildShrineLevelCandidates) {
         if (guildShrineLevels && typeof guildShrineLevels === "object") {
           bridge.guildShrineLevels = mergeGuildShrineLevels(bridge.guildShrineLevels, guildShrineLevels);
@@ -573,6 +609,7 @@
           bridge.guildPointSummary = { ...bridge.guildPointSummary };
           delete bridge.guildPointSummary.currentWeekPoints;
         }
+        guildPointSummaryTouched = true;
       }
       if (hasGuildBalance && !staleGuildWeek) {
         bridge.guildPointSummary = {
@@ -583,6 +620,7 @@
             ? { currentWeekPoints: bridge.guildCurrentWeekPoints }
             : {})
         };
+        guildPointSummaryTouched = true;
       }
       // A balance is never a weekly earning, including on dated guild objects.
       const rawWeekPoints = value.currentWeekGuildPoints ?? value.currentWeekPoints ?? value.weeklyGuildPoints;
@@ -594,12 +632,27 @@
         bridge.guildCurrentWeekPoints = currentWeekGuildPoints;
         if (bridge.guildPointSummary)
           bridge.guildPointSummary = { ...bridge.guildPointSummary, currentWeekPoints: currentWeekGuildPoints };
+        guildPointSummaryTouched = true;
       }
-      for (const child of Object.values(value)) pending.push(child);
+      if (Array.isArray(value)) {
+        for (const child of value) {
+          if (child && typeof child === "object" && !visited.has(child)) pending.push(child);
+        }
+      } else {
+        for (const [key, child] of Object.entries(value)) {
+          if (SKIP_TRAVERSE_KEYS.has(key)) continue;
+          if (child && typeof child === "object" && !visited.has(child)) pending.push(child);
+        }
+      }
     }
     if (characterItemsChanged) publishCharacterItemsUpdate(characterItemsSource);
-    if (recordSignature(bridge.guildBuffLevels) !== previousGuildBuffLevelsSignature) publishGuildBuffLevelsUpdate();
-    if (recordSignature([bridge.guildPointSummary, bridge.guildWeekStartAt]) !== previousGuildPointSummarySignature)
+    if (guildBuffLevelsTouched && recordSignature(bridge.guildBuffLevels) !== recordSignature(initialGuildBuffLevels))
+      publishGuildBuffLevelsUpdate();
+    if (
+      guildPointSummaryTouched &&
+      recordSignature([bridge.guildPointSummary, bridge.guildWeekStartAt]) !==
+        recordSignature([initialGuildPointSummary, initialGuildWeekStartAt])
+    )
       publishGuildPointSummaryUpdate();
   }
 
@@ -619,7 +672,7 @@
       // conservative raw-text gate also accepts unknown message types/nesting.
       // Escaped keys take the full path so JSON Unicode escapes cannot hide data.
       if (
-        ["guild", "Guild", "itemDetail", "haracterItems", "currentWeek", "\\"].some((key) => rawMessage.includes(key))
+        ["guild", "Guild", "itemDetail", "haracterItems", "currentWeek", "\\u"].some((key) => rawMessage.includes(key))
       )
         keepGuildData(message);
       const trialApi = window.MwiGuildTrialHistory;
@@ -627,7 +680,16 @@
         const previousContext = bridge.trialHistoryContext;
         bridge.trialHistoryContext = trialApi.updateContext(bridge.trialHistoryContext, message);
         const snapshots = trialApi.completedSnapshots(bridge.trialHistoryContext, message);
-        if (snapshots.length) bridge.pendingTrialSnapshots.push(...snapshots);
+        if (snapshots.length) {
+          for (const snapshot of snapshots) {
+            const existingIndex = bridge.pendingTrialSnapshots.findIndex((entry) => entry?.key === snapshot?.key);
+            if (existingIndex >= 0) bridge.pendingTrialSnapshots[existingIndex] = snapshot;
+            else bridge.pendingTrialSnapshots.push(snapshot);
+          }
+          if (bridge.pendingTrialSnapshots.length > 200) {
+            bridge.pendingTrialSnapshots.splice(0, bridge.pendingTrialSnapshots.length - 200);
+          }
+        }
         if (
           typeof bridge.onTrialStatsUpdated === "function" &&
           (snapshots.length || trialApi.trialContextChanged(previousContext, bridge.trialHistoryContext))
@@ -744,9 +806,18 @@
     schedule(scanMarketDom, 40);
   }
 
+  function isPluginOwnedNode(node) {
+    for (let current = node; current; current = current.parentElement) {
+      if (current.id === "mwi-credit-optimizer" || current.dataset?.mwiInternalStage === "true") return true;
+      if (current === window.document.body || current === window.document.documentElement) break;
+    }
+    return false;
+  }
+
   function collectDomChanges(records) {
     for (const record of records) {
       let element = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (isPluginOwnedNode(element)) continue;
       if (element?.closest?.(MARKET_DOM_SELECTOR)) marketDomDirty = true;
       // Include parents for labels and values split across adjacent spans.
       for (let depth = 0; element && depth < 3; depth += 1, element = element.parentElement) {
@@ -754,7 +825,7 @@
         guildPointNodes.add(element);
       }
       for (const node of record.addedNodes || []) {
-        if (node.nodeType !== 1) continue;
+        if (node.nodeType !== 1 || isPluginOwnedNode(node)) continue;
         guildPointSubtrees.add(node);
         if (node.matches?.(MARKET_DOM_SELECTOR) || node.querySelector?.(MARKET_DOM_SELECTOR)) marketDomDirty = true;
       }

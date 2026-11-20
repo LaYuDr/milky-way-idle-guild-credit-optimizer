@@ -2,7 +2,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SUITES, auditPlan } from "./browser-audit.mjs";
-import { runSteps } from "./check.mjs";
+import { runStepsAsync } from "./check.mjs";
 
 export const EXTRA_SUITES = {
   persistence: "tools/persistence-audit.mjs"
@@ -42,10 +42,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } else {
       const plan = browserPlan(argv);
       console.log(`浏览器套件：${plan.suites.join(", ")}`);
-      process.exitCode = runSteps(plan.steps, {
+      const outcome = await runStepsAsync(plan.steps, {
         label: "browser-run",
-        githubOutput: process.env.GITHUB_OUTPUT
-      }).exitCode;
+        githubOutput: process.env.GITHUB_OUTPUT,
+        streamProgress: true
+      });
+      process.exitCode = outcome.exitCode;
     }
   } catch (error) {
     console.error(error.message);

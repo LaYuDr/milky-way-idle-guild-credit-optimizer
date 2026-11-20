@@ -57,7 +57,8 @@ export default [
       sourceType: "script",
       globals: {
         ...globals.browser,
-        ...globals.node,
+        module: "readonly",
+        require: "readonly",
         unsafeWindow: "readonly",
         GM_addElement: "readonly",
         GM_xmlhttpRequest: "readonly"

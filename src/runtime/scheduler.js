@@ -72,6 +72,7 @@
       if (frame !== null) return true;
       frame = requestFrame(() => {
         frame = null;
+        if (disposed) return;
         const currentPayload = payload;
         payload = undefined;
         task(currentPayload);

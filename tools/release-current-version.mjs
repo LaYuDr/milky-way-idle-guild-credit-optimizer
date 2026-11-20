@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -13,8 +12,7 @@ const ROOT = path.resolve(path.dirname(SCRIPT_PATH), "..");
 const EXPECTED_BRANCH = "main";
 const EXPECTED_ORIGIN =
   /^(?:git@github\.com:|https:\/\/github\.com\/)LaYuDr\/milky-way-idle-guild-credit-optimizer(?:\.git)?$/;
-const GREASY_FORK_URL =
-  "https://update.greasyfork.org/scripts/586873/%E9%93%B6%E6%B2%B3%E5%A5%B6%E7%89%9B%E5%85%AC%E4%BC%9A%E4%BF%A1%E7%94%A8%E7%82%B9%E6%80%A7%E4%BB%B7%E6%AF%94.user.js";
+const GREASY_FORK_URL = "https://update.greasyfork.org/scripts/586873/%E5%85%AC%E4%BC%9A%E5%8A%A9%E6%89%8B.user.js";
 const FIXED_RELEASE_PATHS = new Set([
   ".editorconfig",
   ".gitattributes",
@@ -112,6 +110,7 @@ export function isAllowedReleasePath(file, version, tracked = false) {
 function parseArguments(argv) {
   const options = {
     dryRun: false,
+    waitGreasyFork: true,
     version: null,
     message: null,
     notes: null
@@ -119,6 +118,7 @@ function parseArguments(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--dry-run") options.dryRun = true;
+    else if (argument === "--no-wait-greasyfork") options.waitGreasyFork = false;
     else if (argument === "--version") options.version = argv[++index];
     else if (argument.startsWith("--version=")) options.version = argument.slice(10);
     else if (argument === "--message") options.message = argv[++index];
@@ -144,11 +144,12 @@ function printHelp() {
   - 验证 GitHub 远端提交和 Greasy Fork 公开版本
 
 参数：
-  --dry-run          只展示计划，不修改文件、不提交、不联网
-  --version X.Y.Z    指定本次版本号
-  --message TEXT     指定提交说明，默认 Release vX.Y.Z
-  --notes TEXT       指定 CHANGELOG 条目
-  --help             显示帮助`);
+  --dry-run             只展示计划，不修改文件、不提交、不联网
+  --no-wait-greasyfork  推送 GitHub 后立即结束，不轮询等待 Greasy Fork 同步
+  --version X.Y.Z       指定本次版本号
+  --message TEXT        指定提交说明，默认 Release vX.Y.Z
+  --notes TEXT          指定 CHANGELOG 条目
+  --help                显示帮助`);
 }
 
 function run(command, args, { capture = false, allowFailure = false, env = {} } = {}) {
@@ -219,42 +220,30 @@ function ensureChangelogEntry(version, notes) {
   fs.writeFileSync(changelogPath, changelog.replace(marker, marker + entry));
 }
 
-function hashFile(file) {
-  return crypto
-    .createHash("sha256")
-    .update(fs.readFileSync(path.join(ROOT, file)))
-    .digest("hex");
-}
-
-function historicalBundleFiles() {
-  const releasesDirectory = path.join(ROOT, "releases");
-  if (!fs.existsSync(releasesDirectory)) return [];
-  const files = [];
-  for (const directoryEntry of fs.readdirSync(releasesDirectory, { withFileTypes: true })) {
-    if (!directoryEntry.isDirectory() || !/^v\d+\.\d+$/.test(directoryEntry.name)) continue;
-    const directory = path.join(releasesDirectory, directoryEntry.name);
-    for (const fileEntry of fs.readdirSync(directory, { withFileTypes: true })) {
-      if (fileEntry.isFile() && /^银河奶牛公会信用点性价比-v\d+\.\d+\.\d+\.user\.js$/.test(fileEntry.name)) {
-        files.push(path.posix.join("releases", directoryEntry.name, fileEntry.name));
-      }
-    }
-  }
-  return files.sort();
-}
-
-function snapshotHistoricalBundles(targetVersion) {
+function readReleaseManifestHashes(targetVersion) {
+  const manifestPath = path.join(ROOT, "releases", "manifest.json");
   const target = releaseArchivePath(targetVersion);
   const snapshots = new Map();
-  for (const file of historicalBundleFiles()) {
-    if (file !== target) snapshots.set(file, hashFile(file));
+  if (!fs.existsSync(manifestPath)) return snapshots;
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  for (const record of Array.isArray(manifest.releases) ? manifest.releases : []) {
+    if (record.path && record.path !== target) snapshots.set(record.path, record.sha256);
   }
   return snapshots;
 }
 
-function assertHistoricalBundlesUnchanged(snapshots) {
+function snapshotHistoricalBundles(targetVersion) {
+  return readReleaseManifestHashes(targetVersion);
+}
+
+// verify:repo already verifies every archive file's SHA-256 against releases/manifest.json,
+// so comparing the pre-build manifest map against the post-build manifest proves no historical
+// archive changed without reading ~180 MB of archives from disk two extra times.
+function assertHistoricalBundlesUnchanged(snapshots, targetVersion) {
+  const current = readReleaseManifestHashes(targetVersion);
   const changed = [];
   for (const [file, hash] of snapshots) {
-    if (!fs.existsSync(path.join(ROOT, file)) || hashFile(file) !== hash) changed.push(file);
+    if (!fs.existsSync(path.join(ROOT, file)) || current.get(file) !== hash) changed.push(file);
   }
   if (changed.length) {
     throw new Error(`构建过程改写了历史版本，已停止发布：\n${changed.map((file) => `  - ${file}`).join("\n")}`);
@@ -418,7 +407,10 @@ async function main() {
         },
         push: () => git(["push", "origin", EXPECTED_BRANCH]),
         verifyRemote: () => verifyRemoteHead(sync.head),
-        verifyPublished: () => verifyGreasyFork(workingVersion)
+        verifyPublished: () =>
+          options.waitGreasyFork
+            ? verifyGreasyFork(workingVersion)
+            : console.log("已按 --no-wait-greasyfork 跳过 Greasy Fork 轮询等待。")
       }
     );
     console.log(
@@ -446,7 +438,7 @@ async function main() {
     printList("保留但不发布的文件", before.ignored);
     if (options.dryRun) return;
     verifyRemoteHead(sync.head);
-    await verifyGreasyFork(headVersion);
+    if (options.waitGreasyFork) await verifyGreasyFork(headVersion);
     return;
   }
 
@@ -465,7 +457,7 @@ async function main() {
 
   console.log("\n[1/6] 运行测试并构建");
   run("npm", ["run", "check"], { env: { MWI_ARCHIVE_RELEASE: "1" } });
-  assertHistoricalBundlesUnchanged(historicalBundles);
+  assertHistoricalBundlesUnchanged(historicalBundles, releaseVersion);
   verifyBuild(releaseVersion);
 
   console.log("\n[2/6] 计算并显式暂存发布文件");
@@ -493,8 +485,12 @@ async function main() {
   console.log("\n[5/6] 核对 GitHub 远端提交");
   verifyRemoteHead(head);
 
-  console.log("\n[6/6] 等待 Greasy Fork 自动同步");
-  await verifyGreasyFork(releaseVersion);
+  if (options.waitGreasyFork) {
+    console.log("\n[6/6] 等待 Greasy Fork 自动同步（GitHub 已推送成功，如不想等待可随时按 Ctrl+C）");
+    await verifyGreasyFork(releaseVersion);
+  } else {
+    console.log("\n[6/6] 已跳过 Greasy Fork 同步轮询（--no-wait-greasyfork）");
+  }
   console.log(`\n发布完成：v${releaseVersion} ${head.slice(0, 7)}`);
   console.log(`公开安装地址：${GREASY_FORK_URL}`);
 }

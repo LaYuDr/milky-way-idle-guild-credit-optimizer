@@ -52,10 +52,19 @@
 
   function normalizeGuildPointHistory(value) {
     const source = value && typeof value === "object" ? value : {};
+    const parseTimestamp = (raw) => {
+      const numeric = Number(raw);
+      if (Number.isSafeInteger(numeric) && numeric > 0) return numeric;
+      if (typeof raw === "string" && raw.trim()) {
+        const parsed = Date.parse(raw);
+        if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+      }
+      return null;
+    };
     const normalizeObservation = (observation) => {
       const lifetimePoints = Number(observation && observation.lifetimePoints);
       const availablePoints = Number(observation && observation.availablePoints);
-      const weekStartAt = Number(observation && observation.weekStartAt);
+      const weekStartAt = parseTimestamp(observation && observation.weekStartAt);
       const observedAt = Number(observation && observation.observedAt);
       if (
         !Number.isSafeInteger(lifetimePoints) ||
@@ -70,30 +79,30 @@
         guildId: String((observation && observation.guildId) || "").slice(0, 160),
         lifetimePoints,
         availablePoints,
-        weekStartAt: Number.isSafeInteger(weekStartAt) && weekStartAt > 0 ? weekStartAt : null,
+        weekStartAt,
         observedAt
       };
     };
     const byWeek = new Map();
     for (const record of Array.isArray(source.weeks) ? source.weeks : []) {
-      const weekStartAt = Number(record && record.weekStartAt);
+      const weekStartAt = parseTimestamp(record && record.weekStartAt);
       const earnedPoints = Number(record && record.earnedPoints);
       const observedAt = Number(record && record.observedAt);
-      if (
-        !Number.isSafeInteger(weekStartAt) ||
-        weekStartAt <= 0 ||
-        !Number.isSafeInteger(earnedPoints) ||
-        earnedPoints < 0
-      )
-        continue;
+      if (!weekStartAt || !Number.isSafeInteger(earnedPoints) || earnedPoints < 0) continue;
       const previous = byWeek.get(weekStartAt);
+      const nextSource =
+        record && ["tracked", "manual", "estimated"].includes(record.source)
+          ? record.source
+          : previous && ["tracked", "manual", "estimated"].includes(previous.source)
+            ? previous.source
+            : null;
       byWeek.set(weekStartAt, {
         weekStartAt,
         earnedPoints: previous ? previous.earnedPoints + earnedPoints : earnedPoints,
         complete: Boolean((previous && previous.complete) || (record && record.complete)),
         coverage:
           record?.coverage === "verified" && (!previous || previous.coverage === "verified") ? "verified" : "partial",
-        ...(record && ["tracked", "manual", "estimated"].includes(record.source) ? { source: record.source } : {}),
+        ...(nextSource ? { source: nextSource } : {}),
         observedAt:
           Number.isSafeInteger(observedAt) && observedAt > 0
             ? Math.max(previous ? previous.observedAt : 0, observedAt)
@@ -415,20 +424,54 @@
       return count;
     }
 
+    function isQuotaError(error) {
+      if (!error) return false;
+      return (
+        error.name === "QuotaExceededError" ||
+        error.name === "NS_ERROR_DOM_QUOTA_REACHED" ||
+        error.code === 22 ||
+        error.code === 1014 ||
+        /quota/i.test(String(error.message || ""))
+      );
+    }
+
+    function setItemWithQuotaFallback(key, value) {
+      try {
+        storage.setItem(key, value);
+      } catch (error) {
+        if (!isQuotaError(error)) throw error;
+        // Evict regenerable market caches before failing a core user save.
+        for (const cacheKey of [config.MARKETPLACE_SNAPSHOT_STORAGE_KEY, config.MARKET_LIVE_STORAGE_KEY]) {
+          if (cacheKey && cacheKey !== key) {
+            try {
+              storage.removeItem(cacheKey);
+            } catch (_) {
+              // Ignore eviction errors and allow retry to decide.
+            }
+          }
+        }
+        storage.setItem(key, value);
+      }
+    }
+
     function loadTrialRecoveryBackups() {
       const backups = [];
       for (let index = 0; index < rawStorage.length; index += 1) {
         const key = rawStorage.key(index);
         if (!key?.startsWith(trialRecoveryPrefix())) continue;
-        const backup = JSON.parse(storageCodec.decode(rawStorage.getItem(key)));
-        if (
-          backup?.schemaVersion !== 1 ||
-          typeof backup.recordKey !== "string" ||
-          backup.storageKey !== trialHistoryPrefix() + encodeURIComponent(backup.recordKey) ||
-          typeof backup.rawValue !== "string"
-        )
-          throw new Error("Invalid trial recovery backup");
-        backups.push(backup);
+        try {
+          const backup = JSON.parse(storageCodec.decode(rawStorage.getItem(key)));
+          if (
+            backup?.schemaVersion !== 1 ||
+            typeof backup.recordKey !== "string" ||
+            backup.storageKey !== trialHistoryPrefix() + encodeURIComponent(backup.recordKey) ||
+            typeof backup.rawValue !== "string"
+          )
+            continue;
+          backups.push(backup);
+        } catch (_) {
+          // Skip an unreadable backup entry instead of blocking all valid recovery backups.
+        }
       }
       return backups;
     }
@@ -559,7 +602,7 @@
                 )
               }
             : {};
-        storage.setItem(
+        setItemWithQuotaFallback(
           key,
           JSON.stringify({
             ...trialHistoryApi.withSavedProgress(record, previous),
@@ -807,31 +850,30 @@
     function persistGuildBuildingPlannerState(state) {
       try {
         if (!storage || typeof storage.setItem !== "function") return false;
-        storage &&
-          storage.setItem(
-            guildBuildingPlannerStorageKey(),
-            JSON.stringify({
-              schemaVersion: GUILD_BUILDING_PLANNER_SCHEMA_VERSION,
-              rulesVersion: buildingDataApi.RULES_VERSION,
-              manualGuildPoints: state.manualGuildPoints,
-              guildPointForecastStartAt: state.guildPointForecastStartAt,
-              guildPointPlanningWeeks: state.guildPointPlanningWeeks,
-              category: state.buildingCategory,
-              search: shortText(state.buildingSearch),
-              constructionUi: normalizeConstructionUi(state.constructionUi, state.buildingPlans),
-              guildPointHistory: normalizeGuildPointHistory(state.guildPointHistory),
-              guildPointSnapshot: normalizeGuildPointSnapshot({
-                ...state.guildPointSummary,
-                weekStartAt: state.guildWeekStartAt,
-                observedAt: state.guildPointSummaryObservedAt
-              }),
-              plans: state.buildingPlans.map((plan) => ({
-                buildingHrid: plan.buildingHrid,
-                startLevel: plan.startLevel,
-                targetLevel: plan.targetLevel
-              }))
-            })
-          );
+        setItemWithQuotaFallback(
+          guildBuildingPlannerStorageKey(),
+          JSON.stringify({
+            schemaVersion: GUILD_BUILDING_PLANNER_SCHEMA_VERSION,
+            rulesVersion: buildingDataApi.RULES_VERSION,
+            manualGuildPoints: state.manualGuildPoints,
+            guildPointForecastStartAt: state.guildPointForecastStartAt,
+            guildPointPlanningWeeks: state.guildPointPlanningWeeks,
+            category: state.buildingCategory,
+            search: shortText(state.buildingSearch),
+            constructionUi: normalizeConstructionUi(state.constructionUi, state.buildingPlans),
+            guildPointHistory: normalizeGuildPointHistory(state.guildPointHistory),
+            guildPointSnapshot: normalizeGuildPointSnapshot({
+              ...state.guildPointSummary,
+              weekStartAt: state.guildWeekStartAt,
+              observedAt: state.guildPointSummaryObservedAt
+            }),
+            plans: state.buildingPlans.map((plan) => ({
+              buildingHrid: plan.buildingHrid,
+              startLevel: plan.startLevel,
+              targetLevel: plan.targetLevel
+            }))
+          })
+        );
         return true;
       } catch (_) {
         // Keep the current page state when browser storage is unavailable.
@@ -849,7 +891,7 @@
           ...(plan.collapsed === true ? { collapsed: true } : {}),
           ...(plan.stepsExpanded === true ? { stepsExpanded: true } : {})
         }));
-        storage.setItem(
+        setItemWithQuotaFallback(
           config.UI_STATE_STORAGE_KEY,
           JSON.stringify({
             collapsedCreditSections: Array.from(state.collapsedCreditSections),

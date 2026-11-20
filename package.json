@@ -1,6 +1,6 @@
 {
   "name": "milky-way-idle-guild-assistant",
-  "version": "1.2.82",
+  "version": "1.2.83",
   "private": true,
   "description": "银河奶牛公会助手：比较信用点兑换成本，规划神龛升级与公会建设，保存历史试炼统计。",
   "scripts": {
@@ -10,6 +10,7 @@
     "lint": "eslint \"src/**/*.js\" \"test/**/*.js\" \"tools/**/*.{js,mjs}\"",
     "test": "node --test --test-reporter=tap test/*.test.js",
     "test:browser": "node tools/test-browser.mjs",
+    "test:browser:fast": "node tools/test-browser.mjs --fast",
     "serve": "node tools/dev-server.js",
     "verify:repo": "node tools/verify-repository.mjs",
     "check": "node tools/check.mjs full",
@@ -17,6 +18,7 @@
     "check:handoff": "node tools/check.mjs handoff",
     "check:ci": "node tools/check.mjs ci",
     "release": "node tools/release-current-version.mjs",
+    "release:fast": "node tools/release-current-version.mjs --no-wait-greasyfork",
     "release:dry-run": "node tools/release-current-version.mjs --dry-run"
   },
   "devDependencies": {

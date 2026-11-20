@@ -171,7 +171,8 @@
                 spriteBases[sprite] = new URL(reference, pageWindow.location.origin).href;
             }
             const panel = getPanel();
-            if (!disposed && panel?.isConnected && panel.dataset.activeView === "trials") refresh(panel);
+            if (!disposed && panel?.isConnected && !panel.hidden && panel.dataset.activeView === "trials")
+              refresh(panel, { skipCapture: true });
           })
           .catch(() => {});
       }
@@ -215,17 +216,24 @@
       const bridge = getBridge();
       for (const record of bridge?.pendingTrialSnapshots?.splice(0) || []) unsaved.set(record.key, record);
       reload();
+      let changed = false;
       for (const record of records) {
         const enriched = trialHistoryApi.withMembershipEvidence(
           trialHistoryApi.withMemberLevels(record, bridge?.trialHistoryContext),
           bridge?.trialHistoryContext
         );
-        if (enriched !== record) unsaved.set(record.key, enriched);
+        if (enriched !== record) {
+          unsaved.set(record.key, enriched);
+          changed = true;
+        }
       }
       for (const [key, record] of unsaved) {
-        if (pluginStorage.saveTrialSnapshot(record)) unsaved.delete(key);
+        if (pluginStorage.saveTrialSnapshot(record)) {
+          unsaved.delete(key);
+          changed = true;
+        }
       }
-      reload();
+      if (changed) reload();
     }
 
     function recordDate(record) {
@@ -764,11 +772,11 @@
       });
     }
 
-    function refresh(panel) {
+    function refresh(panel, options) {
       // Cancel detached drags before a native update replaces the view.
       bindRankingSortable(panel);
       profileTooltip?.hide();
-      capture();
+      if (!options?.skipCapture) capture();
       renderMemberName.refresh(records, getBridge()?.trialHistoryContext);
       const host = panel?.querySelector('[data-role="trials-view"]');
       if (!host) return;
@@ -915,8 +923,8 @@
               renderColumn(
                 weekLabel(entry),
                 entry.records,
-                `data-trial-week="${entry.key}"`,
-                `data-trial-jump-week="${entry.key}"`
+                `data-trial-week="${escapeHtml(entry.key)}"`,
+                `data-trial-jump-week="${escapeHtml(entry.key)}"`
               )
             )
             .join(""),
@@ -1027,6 +1035,8 @@
         getProfile: () =>
           !screenshotMode && selectedMember && profileState.status === "ready" ? profileState.profile : null
       });
+      resizeObserver?.disconnect();
+      resizeObserver = null;
       if (pageWindow.ResizeObserver) {
         resizeObserver = new pageWindow.ResizeObserver(() => updateScrollButtons(host));
         resizeObserver.observe(host);
@@ -1377,7 +1387,8 @@
     const onStats = () => {
       capture();
       const panel = getPanel();
-      if (panel && panel.dataset.activeView === "trials") refresh(panel);
+      if (panel && panel.isConnected && !panel.hidden && !document.hidden && panel.dataset.activeView === "trials")
+        refresh(panel, { skipCapture: true });
     };
     function start() {
       disposed = false;

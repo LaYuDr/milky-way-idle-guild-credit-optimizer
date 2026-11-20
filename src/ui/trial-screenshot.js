@@ -31,6 +31,7 @@
   function snapshot(host, document, pageWindow) {
     const stage = document.createElement("div");
     stage.dataset.trialScreenshotStage = "";
+    stage.dataset.mwiInternalStage = "true";
     stage.inert = true;
     stage.setAttribute("aria-hidden", "true");
     stage.style.cssText = "position:fixed;left:-100000px;top:0;width:1200px;pointer-events:none;";

@@ -185,6 +185,7 @@
   state.buildingPlanNotice = "";
   let guildBuildingSpriteHref = "";
   let guildBuildingSpriteLoadPromise = null;
+  let itemSpriteBaseHrefCache = "";
   const gameState = gameStateApi.createGameStateAdapter(state);
   const { guildShrineLevelRecordKey } = gameStateApi;
   const {
@@ -205,6 +206,8 @@
   const escapeHtml = domApi.escapeHtml;
   const itemHridFromIcon = domApi.itemHridFromIcon;
   const enhancementLevelFromIcon = domApi.enhancementLevelFromIcon;
+  const isPanelVisible = () =>
+    Boolean(state.panel && state.panel.isConnected && !state.panel.hidden && !document.hidden);
   const marketStorageTask = schedulerApi.createDebouncedTask({
     task: () => pluginStorage.persistLiveMarketData(state.marketLiveData, state.marketLiveRevision),
     delay: 250,
@@ -220,7 +223,7 @@
   });
   const marketDataRefreshTask = schedulerApi.createDebouncedTask({
     task: () => {
-      if (state.panel && state.panel.isConnected && !state.panel.hidden) {
+      if (isPanelVisible()) {
         if (state.panel.dataset.activeView === "upgrade") refreshGuildUpgrade(state.panel);
         else refreshPanel(state.panel);
       }
@@ -232,12 +235,7 @@
   });
   const inventoryDataRefreshTask = schedulerApi.createDebouncedTask({
     task: () => {
-      if (
-        state.panel &&
-        state.panel.isConnected &&
-        !state.panel.hidden &&
-        state.panel.dataset.activeView === "upgrade"
-      ) {
+      if (isPanelVisible() && state.panel.dataset.activeView === "upgrade") {
         refreshGuildUpgrade(state.panel);
       }
       scheduleGuildExchangeAdvisor(true);
@@ -251,12 +249,14 @@
     task: () => {
       constructionView.syncGuildPointHistory();
       persistGuildBuildingPlannerState();
-      if (state.panel && state.panel.isConnected && state.panel.dataset.activeView === "upgrade")
-        refreshGuildUpgrade(state.panel);
-      else if (state.panel && state.panel.isConnected && state.panel.dataset.activeView === "construction")
-        refreshGuildConstruction(state.panel);
-      else scheduleShrineGuide();
-      if (state.panel && state.panel.isConnected && state.settingsOpen) refreshSettings(state.panel);
+      if (isPanelVisible()) {
+        if (state.panel.dataset.activeView === "upgrade") refreshGuildUpgrade(state.panel);
+        else if (state.panel.dataset.activeView === "construction") refreshGuildConstruction(state.panel);
+        else scheduleShrineGuide();
+        if (state.settingsOpen) refreshSettings(state.panel);
+      } else {
+        scheduleShrineGuide();
+      }
     },
     delay: 120,
     setTimer: window.setTimeout.bind(window),
@@ -326,7 +326,9 @@
   }
 
   function currentGameLocale() {
-    const candidates = [state.detectedGameLocale];
+    const detected = localizationApi.supportedLocale(state.detectedGameLocale);
+    if (detected) return detected;
+    const candidates = [];
     try {
       candidates.push(
         pageWindow.i18next && pageWindow.i18next.resolvedLanguage,
@@ -402,10 +404,13 @@
   } = gameData;
 
   function itemSpriteHref(itemHrid) {
-    const spriteUse = document.querySelector('use[href*="items_sprite"]');
-    const href = spriteUse && spriteUse.getAttribute("href");
-    if (!href || !href.includes("#")) return "";
-    return `${href.slice(0, href.indexOf("#"))}#${String(itemHrid || "")
+    if (!itemSpriteBaseHrefCache) {
+      const spriteUse = document.querySelector('use[href*="items_sprite"]');
+      const href = spriteUse && spriteUse.getAttribute("href");
+      if (!href || !href.includes("#")) return "";
+      itemSpriteBaseHrefCache = href.slice(0, href.indexOf("#"));
+    }
+    return `${itemSpriteBaseHrefCache}#${String(itemHrid || "")
       .split("/")
       .pop()}`;
   }
@@ -463,15 +468,11 @@
         const reference = domApi.spriteBaseFromAssetManifest(manifest, "misc_sprite");
         if (!reference) throw new Error("misc sprite unavailable");
         guildBuildingSpriteHref = new URL(reference, pageWindow.location.origin).href;
-        if (
-          state.panel &&
-          state.panel.isConnected &&
-          !state.panel.hidden &&
-          state.panel.dataset.activeView === "construction"
-        )
-          refreshGuildConstruction(state.panel);
-        if (state.panel?.isConnected && state.settingsOpen) refreshSettings(state.panel);
-        if (state.panel?.isConnected && state.panel.dataset.activeView === "upgrade") refreshGuildUpgrade(state.panel);
+        if (isPanelVisible()) {
+          if (state.panel.dataset.activeView === "construction") refreshGuildConstruction(state.panel);
+          if (state.settingsOpen) refreshSettings(state.panel);
+          if (state.panel.dataset.activeView === "upgrade") refreshGuildUpgrade(state.panel);
+        }
         return guildBuildingSpriteHref;
       })
       .catch(() => "");

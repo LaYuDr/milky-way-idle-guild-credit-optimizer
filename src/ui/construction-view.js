@@ -64,7 +64,8 @@
             () => {
               trialWeekTimer = null;
               trialWeekExpiresAt = null;
-              if (state.panel?.isConnected) refreshGuildConstruction(state.panel);
+              if (state.panel?.isConnected && !state.panel.hidden && !pageWindow.document?.hidden)
+                refreshGuildConstruction(state.panel);
             },
             Math.max(1, nextExpiry - now)
           );
@@ -944,12 +945,7 @@
       const levels = guildBuildingLevelSnapshot(definitions);
       const spriteBaseHref = guildBuildingSpriteBaseHref();
       const budget = renderGuildPointPlanning(plan, definitions, historySummary);
-      return `<!-- THESIS: Compact construction workspace with a continuous queue.
-OWN-WORLD: Game-native indigo, quiet dividers, mint actions, aligned tabular numbers.
-STORY: Check budget, edit the ordered plan, inspect weekly evidence.
-FIRST VIEWPORT: Compact budget above queue; searchable catalog alongside at wide widths.
-FORM: Compact ledger workbench, candidate 5, seed 1c5344fd; user brief pins simplicity.
-FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md -->${budget}<div class="mwi-construction-layout" data-picker-open="${String(constructionUi.pickerOpen)}"><div class="mwi-construction-queue-pane">${renderGuildConstructionQueue(plan, definitions, spriteBaseHref)}</div>${renderGuildBuildingPicker(definitions, levels, plansByHrid, spriteBaseHref)}</div>${renderGuildPointForecast(historySummary)}`;
+      return `${budget}<div class="mwi-construction-layout" data-picker-open="${String(constructionUi.pickerOpen)}"><div class="mwi-construction-queue-pane">${renderGuildConstructionQueue(plan, definitions, spriteBaseHref)}</div>${renderGuildBuildingPicker(definitions, levels, plansByHrid, spriteBaseHref)}</div>${renderGuildPointForecast(historySummary)}`;
     }
 
     function applyGuildBuildingFilters(results) {
