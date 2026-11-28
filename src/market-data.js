@@ -178,7 +178,8 @@
         Object.prototype.hasOwnProperty.call(rawBook, "priceBandMin") || hasLevelValue(source.priceBandMins, level);
       const hasMax =
         Object.prototype.hasOwnProperty.call(rawBook, "priceBandMax") || hasLevelValue(source.priceBandMaxs, level);
-      const min = normalizeTradablePrice(rawBook.priceBandMin ?? levelValue(source.priceBandMins, level));
+      const rawMin = rawBook.priceBandMin ?? levelValue(source.priceBandMins, level);
+      const min = rawMin === 0 ? 0 : normalizeTradablePrice(rawMin);
       const max = normalizeTradablePrice(rawBook.priceBandMax ?? levelValue(source.priceBandMaxs, level));
       if (hasMin) quote.min = min ?? -1;
       if (hasMax) quote.max = max ?? -1;
@@ -237,7 +238,7 @@
       }
       for (const field of ["min", "max"]) {
         if (!Object.prototype.hasOwnProperty.call(quote, field)) continue;
-        const price = normalizeTradablePrice(quote[field]);
+        const price = field === "min" && quote.min === 0 ? 0 : normalizeTradablePrice(quote[field]);
         if (price === null) delete mergedQuote[field];
         else mergedQuote[field] = price;
       }
@@ -432,7 +433,7 @@
         }
         for (const field of ["min", "max"]) {
           if (!Object.prototype.hasOwnProperty.call(rawQuote, field)) continue;
-          const price = normalizeTradablePrice(rawQuote[field]);
+          const price = field === "min" && rawQuote.min === 0 ? 0 : normalizeTradablePrice(rawQuote[field]);
           if (price !== null) quote[field] = price;
         }
         if (!Object.keys(quote).length) continue;
@@ -488,12 +489,48 @@
     };
   }
 
-  function resolveMarketPrice(snapshot, liveData, itemHrid, enhancementLevel, field) {
+  // The official price ladder has wider steps for enhanced equipment.
+  const PRICE_TIERS = [
+    [12, 4],
+    [15, 5],
+    [18, 6],
+    [24, 8],
+    [30, 10],
+    [36, 12],
+    [48, 16],
+    [60, 20],
+    [75, 25],
+    [90, 30]
+  ];
+  function priceStep(price, level) {
+    if (price < 100) return 1;
+    if (price < 1000) {
+      if (level > 0) return price < 200 ? 2 : price < 400 ? 5 : price < 800 ? 10 : 20;
+      return price < 400 ? 1 : price < 800 ? 2 : 4;
+    }
+    const scale = 10 ** (String(price).length - 4);
+    const prefix = Math.floor(price / (100 * scale));
+    const unit = PRICE_TIERS.find(([limit]) => prefix < limit)?.[1] ?? 40;
+    return unit * scale * (level > 0 ? 5 : 1);
+  }
+
+  function estimatedBidFloor(value, level) {
+    if (!Number.isSafeInteger(value) || value <= 0 || value > 1e12) return null;
+    const lower = Math.floor((value * 9) / 10);
+    const step = priceStep(lower, level);
+    const tick = Math.floor(lower / step) * step;
+    return Math.max(1, tick - priceStep(tick - 1, level));
+  }
+
+  function resolveMarketPrice(snapshot, liveData, itemHrid, enhancementLevel, field, marketValue) {
     const level = normalizeEnhancementLevel(enhancementLevel);
     if (!itemHrid || level === null || (field !== "a" && field !== "b")) return null;
     const liveQuote =
       liveData && liveData[itemHrid] && liveData[itemHrid].levels && liveData[itemHrid].levels[String(level)];
-    const minTradable = field === "b" ? resolveTradableRange(liveData, itemHrid, level).min : null;
+    const minTradable =
+      field === "b" && liveQuote?.min !== 0
+        ? (resolveTradableRange(liveData, itemHrid, level).min ?? estimatedBidFloor(marketValue, level))
+        : null;
     if (liveQuote && Object.prototype.hasOwnProperty.call(liveQuote, field)) {
       const livePrice = Number(liveQuote[field]);
       if (!Number.isFinite(livePrice) || livePrice <= 0) return null;

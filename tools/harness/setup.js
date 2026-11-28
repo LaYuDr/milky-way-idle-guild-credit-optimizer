@@ -453,6 +453,11 @@ window.__mwiGuildCreditBridge = {
       ]
 };
 if (marketFilterAudit) {
+  window.__mwiGuildCreditBridge.itemDetails["/items/unvisited_material"] = {
+    itemHrid: "/items/unvisited_material",
+    name: "Unvisited Material",
+    guildCreditConversions: [{ creditItemHrid: "/items/green_guild_credit", itemCount: 1, creditCount: 100 }]
+  };
   window.__mwiGuildCreditBridge.marketObserverActive = true;
   window.__mwiGuildCreditBridge.marketOrderBookRevision = 5;
   window.__mwiGuildCreditBridge.marketOrderBooks = {

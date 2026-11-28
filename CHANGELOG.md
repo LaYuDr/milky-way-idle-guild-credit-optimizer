@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.84] - 2026-11-28
+
+### Changed
+
+- 信用点性价比接入官方市场估值。未打开商品时也会按同强化等级估算交易下限，自动排除过低的右一报价；已知官方下限时优先采用实际区间。
+
 ## [1.2.83] - 2026-11-20
 
 ### Changed

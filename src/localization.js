@@ -20,7 +20,7 @@
       priceReferenceA: "左一",
       priceReferenceATitle: "左一：最低出售价，可立即买入",
       priceReferenceB: "右一",
-      priceReferenceBTitle: "右一：最高收购价；低于可交易区间的报价会忽略",
+      priceReferenceBTitle: "右一取最高收购价，低于下限的报价会忽略。未读取实际下限时，按市场价值估算。",
       marketItem: "在市场中查看{item}",
       openGuildCreditExchange: "打开{credit}兑换页面",
       guildCreditExchangeUnavailable: "暂时无法打开兑换页面，请先进入公会商店后重试。",
@@ -843,7 +843,8 @@
       priceReferenceA: "Lowest ask",
       priceReferenceATitle: "Lowest ask: the current price to buy immediately",
       priceReferenceB: "Highest bid",
-      priceReferenceBTitle: "Highest bid: quotes below the tradable range are ignored",
+      priceReferenceBTitle:
+        "Highest bid. Quotes below the minimum are ignored. The minimum is estimated from market value when unavailable.",
       marketItem: "View {item} in Marketplace",
       openGuildCreditExchange: "Open {credit} exchange",
       guildCreditExchangeUnavailable: "Unable to open the exchange. Open the Guild Shop and try again.",

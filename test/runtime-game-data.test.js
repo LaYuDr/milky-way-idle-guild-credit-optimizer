@@ -27,7 +27,7 @@ function createSnapshotLoader(origin, fetchImpl, options = {}) {
   const state = Object.assign(createSnapshotState(), options.state);
   const gameData = gameDataApi.createGameData({
     state,
-    pageWindow: { location: { origin, href: `${origin}/` } },
+    pageWindow: { location: { origin, href: `${origin}/` }, localStorage: options.localStorage },
     document: {},
     marketDataApi,
     core: {},
@@ -39,7 +39,10 @@ function createSnapshotLoader(origin, fetchImpl, options = {}) {
     persistMarketplaceRequestState: options.persistMarketplaceRequestState || (() => {}),
     resolveItemName: () => "",
     CREDIT_TYPES: [],
-    fetchImpl,
+    fetchImpl: (url, init) =>
+      url === "/game_data/market_values.json"
+        ? (options.fetchValues || (() => ({ ok: false, status: 404 })))(url, init)
+        : fetchImpl(url, init),
     MARKETPLACE_SNAPSHOT_PATH: config.MARKETPLACE_SNAPSHOT_PATH,
     MARKETPLACE_SNAPSHOT_ORIGINS: config.MARKETPLACE_SNAPSHOT_ORIGINS,
     MARKETPLACE_SNAPSHOT_MAX_AGE_MS: config.MARKETPLACE_SNAPSHOT_MAX_AGE_MS,
@@ -234,4 +237,84 @@ test("403 退避期内不重复请求已被拒绝的快照源", async () => {
   await assert.rejects(gameData.loadSnapshot(false), /HTTP 403 backoff/);
   assert.equal(requests, 3);
   assert.equal(persisted.length >= 2, true);
+});
+
+test("未打开的物品可按官方同级估值过滤，服务器下限与无区间状态优先", async () => {
+  const time = Date.now();
+  const item = "/items/beast_hide";
+  const quotes = { 0: { a: 17, b: 39 }, 1: { a: 145, b: 88 }, 2: { b: 1 } };
+  let requests = 0;
+  const { gameData, state } = createSnapshotLoader(
+    "https://www.milkywayidle.com",
+    async () => ({
+      ok: true,
+      json: async () => ({ timestamp: time, marketData: { [item]: quotes } })
+    }),
+    {
+      now: () => time,
+      fetchValues: async () => {
+        requests++;
+        return {
+          ok: true,
+          json: async () => ({ marketValuesVersion: time, marketItemValues: { beast_hide: [46, 100] } })
+        };
+      }
+    }
+  );
+  await Promise.all([gameData.loadSnapshot(false), gameData.loadSnapshot(false)]);
+  assert.equal(requests, 1);
+  assert.equal(gameData.snapshotOrderBook(item, "b"), null);
+  assert.equal(gameData.snapshotPrice(item, "a"), 17);
+  assert.equal(gameData.snapshotPrice(item, "b", 1), null);
+  assert.equal(gameData.snapshotPrice(item, "b", 2), 1);
+  state.snapshot.marketData[item][0].b = 40;
+  assert.equal(gameData.snapshotPrice(item, "b"), 40);
+  for (const min of [20, 0]) {
+    const update = marketDataApi.normalizeMarketOrderBooksUpdate({
+      itemHrid: item,
+      bids: [{ price: 22, quantity: 1 }],
+      priceBandMin: min
+    });
+    marketDataApi.applyLiveMarketUpdate(state.marketLiveData, update, { revision: 1, receivedAt: time });
+    state.marketLiveData = marketDataApi.restoreLiveMarketData(
+      marketDataApi.serializeLiveMarketData(state.marketLiveData, { revision: 1 })
+    ).liveData;
+    assert.equal(gameData.snapshotPrice(item, "b"), 22);
+  }
+});
+
+test("游戏更新估值缓存后，已缓存的行情也会使用新估值", async () => {
+  const lz = require("../src/vendor/lz-string.js");
+  const time = Date.now();
+  let version = time - 1000;
+  let value = 46;
+  let requests = 0;
+  const item = "/items/beast_hide";
+  const { gameData } = createSnapshotLoader(
+    "https://www.milkywayidle.com",
+    async () => ({
+      ok: true,
+      json: async () => ({ timestamp: time, marketData: { [item]: { 0: { b: 40 } } } })
+    }),
+    {
+      now: () => time,
+      localStorage: {
+        getItem: () =>
+          lz.compressToUTF16(
+            JSON.stringify({ marketValuesVersion: version, marketItemValues: { [item]: { 0: value } } })
+          )
+      },
+      fetchValues: () => {
+        requests++;
+        throw new Error("unavailable");
+      }
+    }
+  );
+  await gameData.loadSnapshot(false);
+  assert.equal(gameData.snapshotPrice(item, "b"), 40);
+  version++;
+  value = 100;
+  await gameData.loadSnapshot(false);
+  assert.equal(gameData.snapshotPrice(item, "b"), null);
+  assert.equal(requests, 0);
 });

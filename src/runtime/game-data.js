@@ -66,6 +66,12 @@
       MARKETPLACE_SNAPSHOT_FORBIDDEN_BACKOFF_MS
     } = runtimeConfig;
     let snapshotLoadPromise = null;
+    let marketValues = null;
+    let marketValuesVersion = 0;
+    let marketValuesRaw;
+    let nextValuesRequestAt = 0;
+    let valuesRequest = null;
+    const valuesRefreshInterval = 60 * 60 * 1000;
     let initDataRaw = null;
     let initData = null;
 
@@ -557,7 +563,64 @@
       return state.snapshot;
     }
 
+    function acceptMarketValues(payload, fromWire) {
+      const version = payload?.marketValuesVersion;
+      if (!Number.isSafeInteger(version) || version <= marketValuesVersion) return;
+      const values = Object.create(null);
+      for (const [key, levels] of Object.entries(payload.marketItemValues || {})) {
+        if (fromWire ? !Array.isArray(levels) : !key.startsWith("/items/")) continue;
+        const hrid = fromWire ? "/items/" + key : key;
+        for (const [level, price] of Object.entries(levels || {})) {
+          if (!/^\d{1,2}$/.test(level) || !Number.isSafeInteger(price) || price <= 0 || price > 1e12) continue;
+          (values[hrid] ??= Object.create(null))[level] = price;
+        }
+      }
+      if (!Object.keys(values).length) return;
+      marketValues = values;
+      marketValuesVersion = version;
+    }
+
+    async function loadMarketValues() {
+      const requestedAt = currentTime();
+      // The game stores the expanded official table as LZ-compressed JSON.
+      try {
+        const raw = pageWindow.localStorage?.getItem("marketItemValues");
+        if (raw !== marketValuesRaw) {
+          marketValuesRaw = raw;
+          if (raw) acceptMarketValues(JSON.parse(decompressFromUtf16(raw)), false);
+        }
+      } catch (_) {
+        // A cold, inaccessible or malformed game cache can use the public file.
+      }
+      if (marketValuesVersion > 0 && requestedAt - marketValuesVersion < valuesRefreshInterval) return;
+      if (valuesRequest) return valuesRequest;
+      if (requestedAt < nextValuesRequestAt || typeof fetchImpl !== "function") return;
+      nextValuesRequestAt = requestedAt + 60_000;
+      valuesRequest = (async () => {
+        try {
+          const response = await fetchImpl("/game_data/market_values.json", {
+            cache: "no-cache",
+            credentials: "omit",
+            signal: AbortSignal.timeout(5000)
+          });
+          if (response.ok) acceptMarketValues(await response.json(), true);
+        } catch (_) {
+          // Optional estimates must never prevent the order book from loading.
+        }
+      })();
+      try {
+        await valuesRequest;
+      } finally {
+        valuesRequest = null;
+      }
+    }
+
     async function loadSnapshot(force) {
+      const [snapshot] = await Promise.all([loadQuoteSnapshot(force), loadMarketValues()]);
+      return snapshot;
+    }
+
+    async function loadQuoteSnapshot(force) {
       const requestedAt = currentTime();
       if (snapshotCacheCanSatisfy(Boolean(force), requestedAt)) {
         if (hasActiveForbiddenBackoff(requestedAt)) {
@@ -581,7 +644,14 @@
     }
 
     function snapshotPrice(itemHrid, field, enhancementLevel = 0) {
-      return marketDataApi.resolveMarketPrice(state.snapshot, state.marketLiveData, itemHrid, enhancementLevel, field);
+      return marketDataApi.resolveMarketPrice(
+        state.snapshot,
+        state.marketLiveData,
+        itemHrid,
+        enhancementLevel,
+        field,
+        marketValues?.[itemHrid]?.[enhancementLevel]
+      );
     }
 
     function snapshotImmediateSellPrice(itemHrid, enhancementLevel = 0) {

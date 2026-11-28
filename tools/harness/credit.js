@@ -222,6 +222,7 @@ const prepareMarketFilterAudit = async () => {
     },
     checks: {
       rightPriceSelected: rightPrice.dataset.active === "true",
+      unvisitedLowBidIgnored: !rowsBeforeFilter.includes("Unvisited Material"),
       belowRangeBidIgnored: !rowsBeforeFilter.includes("Below Range Material"),
       sageInitiallyIncluded: rowsBeforeFilter.includes("Sage Market Charm"),
       masterCharmsInitiallyIncluded:

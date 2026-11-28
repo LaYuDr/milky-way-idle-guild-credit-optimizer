@@ -92,6 +92,10 @@ function createDevServer({ build = rebuild, fingerprint = () => fingerprintTree(
 
   return http.createServer((request, response) => {
     const pathname = new URL(request.url, "http://127.0.0.1").pathname;
+    if (pathname === "/game_data/market_values.json") {
+      const values = { marketValuesVersion: Date.now(), marketItemValues: { unvisited_material: [20000000] } };
+      return sendBuffer(request, response, Buffer.from(JSON.stringify(values)), "application/json; charset=utf-8");
+    }
     const files = {
       "/milky-way-idle-guild-assistant.user.js": "milky-way-idle-guild-assistant.user.js",
       "/milky-way-idle-guild-credit-optimizer.user.js": "milky-way-idle-guild-credit-optimizer.user.js",
