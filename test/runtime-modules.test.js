@@ -58,6 +58,7 @@ test("构建入口使用显式且无重复的模块清单并最后启动 userscr
     "src/ui/sidebar-dom.js",
     "src/ui/sidebar-interaction.js",
     "src/ui/sidebar-integration.js",
+    "src/ui/planner-sidebar-link.js",
     "src/ui/styles.js",
     "src/ui/upgrade-view.js",
     "src/ui/storage-transfer-view.js",

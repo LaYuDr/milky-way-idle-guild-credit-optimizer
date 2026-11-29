@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.85] - 2026-11-30
+
+### Changed
+
+- 游戏左侧工具列表新增置顶入口「迷宫配装优化 LAYU」和「超级战斗模拟器 LAYU」，分别在新标签页打开对应工具。入口使用蜜桃玫瑰色，同时安装多个同系列插件时每条只显示一次。
+
 ## [1.2.84] - 2026-11-28
 
 ### Changed
