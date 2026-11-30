@@ -39,11 +39,11 @@
       }
       hooks.delete(controller);
     }
-    function remember(profile) {
+    function remember(profile, ownerId) {
       const key = keyFor(profileIdentity(profile).name);
       if (!key) return;
       cache.delete(key);
-      cache.set(key, profile);
+      cache.set(key, { profile, ownerId, at: Date.now() });
       if (cache.size > 50) cache.delete(cache.keys().next().value);
     }
     function hookController(controller) {
@@ -59,7 +59,7 @@
         hook.pending.delete(key);
         clearTimeout(entry.timeout);
         clearTimeout(entry.cleanup);
-        remember(profile);
+        remember(profile, entry.ownerId === controller?.state?.character?.id ? entry.ownerId : null);
         const rest = { ...update };
         delete rest.sharableProfile;
         delete rest.sharableGuildProfile;
@@ -93,9 +93,12 @@
         }
         if (!force) {
           const current = controller?.state?.sharableProfile;
-          if (!cache.has(key) && keyFor(profileIdentity(current).name) === key) remember(current);
+          if (cache.has(key) && cache.get(key).ownerId !== controller?.state?.character?.id) cache.delete(key);
+          if (!cache.has(key) && keyFor(profileIdentity(current).name) === key) {
+            remember(current, controller?.state?.character?.id);
+          }
           if (cache.has(key)) {
-            listener({ status: "ready", profile: cache.get(key) });
+            listener({ status: "ready", profile: cache.get(key).profile });
             return true;
           }
         }
@@ -107,7 +110,7 @@
           clearTimeout(previous.timeout);
           clearTimeout(previous.cleanup);
         }
-        const entry = { listeners: new Set([listener]) };
+        const entry = { listeners: new Set([listener]), ownerId: controller?.state?.character?.id };
         hook.pending.set(key, entry);
         entry.timeout = setTimeout(() => {
           entry.timedOut = true;
@@ -147,7 +150,13 @@
       }
       cache.clear();
     }
-    return { request, dispose };
+    function viewedForPlanner(game, normalize) {
+      return [...cache.values()]
+        .filter((row) => row.ownerId && row.ownerId === game.character.id)
+        .map((row) => normalize(game, row.profile, false, row.at))
+        .filter(Boolean);
+    }
+    return { request, dispose, viewedForPlanner };
   }
   return { createReader, profileIdentity };
 });

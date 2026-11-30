@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.86] - 2026-11-30
+
+### Changed
+
+- Released the current verified source changes and regenerated userscript bundles.
+
 ## [1.2.85] - 2026-11-30
 
 ### Changed

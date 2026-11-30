@@ -45,6 +45,7 @@ module.exports = Object.freeze([
   "src/ui/exchange-advisor.js",
   "src/ui/panel-shell.js",
   "src/ui/credit-view.js",
+  "src/ui/planner-game-reader.js",
   "src/ui/planner-sidebar-link.js",
   "src/userscript.js"
 ]);

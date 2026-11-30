@@ -324,6 +324,13 @@
     clearTimeout: (timer) => window.clearTimeout(timer)
   });
   bridge.requestProfile = (name, listener, force = false) => profileReader?.request(name, listener, force) === true;
+  bridge.viewedForPlanner = (ownerId) => {
+    const state = findGameController("handleViewProfile")?.state;
+    const normalize = globalThis.MwiPlannerViewedFragment;
+    if (!ownerId || ownerId !== state?.character?.id || typeof normalize !== "function") return [];
+    const game = { state, character: state.character, host: page.location.hostname.replace(/^www\./, "") };
+    return profileReader?.viewedForPlanner(game, normalize) || [];
+  };
   bridge.disposeProfileReader = () => profileReader?.dispose();
   const profileTooltipsApi = window.MwiGuildProfileTooltips || page.MwiGuildProfileTooltips;
   const profileTooltips = profileTooltipsApi?.createRenderer({

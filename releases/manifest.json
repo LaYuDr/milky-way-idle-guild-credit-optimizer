@@ -1088,6 +1088,12 @@
       "path": "releases/v1.2/银河奶牛公会信用点性价比-v1.2.85.user.js",
       "sizeBytes": 1133091,
       "sha256": "1467418016aae00b681a9c8b0a048607205b427deb3a2fcb7df96ea34879fa9b"
+    },
+    {
+      "version": "1.2.86",
+      "path": "releases/v1.2/银河奶牛公会信用点性价比-v1.2.86.user.js",
+      "sizeBytes": 1209271,
+      "sha256": "181d69e6a81e29e9a50b15960d2fcc4b6a24f2bd67453195c3cb781bb0eb4893"
     }
   ]
 }
