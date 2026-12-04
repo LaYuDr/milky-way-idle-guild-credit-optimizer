@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.88] - 2026-12-04
+
+### Changed
+
+- Released the current verified source changes and regenerated userscript bundles.
+
+## 1.2.88
+
+- 完善自动切换的客户端兼容：主站检测超时期间保留剪贴板导入标记，备用入口仍可直接粘贴角色资料。
+
 ## [1.2.87] - 2026-12-04
 
 ### Changed

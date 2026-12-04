@@ -1,5 +1,5 @@
 // MWI_GUILD_CREDIT_RUNTIME
-window.MwiGuildCreditVersion = "1.2.87";
+window.MwiGuildCreditVersion = "1.2.88";
 
 // SOURCE: src/vendor/lz-string.js
 /*
@@ -22951,7 +22951,7 @@ window.MwiGuildCreditVersion = "1.2.87";
           target.searchParams.delete("mwi_clip");
           link.href = target.href;
         }
-      }, 1000);
+      }, 5000);
     }
     return copied;
   }
