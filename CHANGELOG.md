@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.89] - 2026-12-12
+
+### Changed
+
+- Synced updated planner game reader to preserve native in-game loadout order.
+
 ## [1.2.88] - 2026-12-04
 
 ### Changed
