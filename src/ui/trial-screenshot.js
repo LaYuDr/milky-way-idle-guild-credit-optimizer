@@ -28,7 +28,89 @@
     "grid-template-rows grid-area"
   ).split(" ");
 
+  const INHERITED_STYLE_PROPERTIES = new Set([
+    "color",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "font-variant-numeric",
+    "line-height",
+    "letter-spacing",
+    "text-align",
+    "text-transform",
+    "text-indent",
+    "white-space",
+    "word-break",
+    "overflow-wrap",
+    "visibility",
+    "text-shadow",
+    "-webkit-text-fill-color",
+    "border-collapse",
+    "border-spacing",
+    "fill",
+    "stroke",
+    "stroke-width"
+  ]);
+  const INHERIT_SAFE_TAGS = new Set([
+    "DIV",
+    "SPAN",
+    "P",
+    "SECTION",
+    "ARTICLE",
+    "HEADER",
+    "DL",
+    "DT",
+    "DD",
+    "TR",
+    "TBODY",
+    "THEAD",
+    "TFOOT",
+    "LI",
+    "UL",
+    "OL",
+    "TIME",
+    "ASIDE"
+  ]);
+  const DEFAULT_STYLE_VALUES = {
+    opacity: "1",
+    position: "static",
+    top: "auto",
+    right: "auto",
+    bottom: "auto",
+    left: "auto",
+    "z-index": "auto",
+    "max-width": "none",
+    "max-height": "none",
+    "background-image": "none",
+    "text-shadow": "none",
+    filter: "none",
+    transform: "none",
+    "clip-path": "none",
+    "grid-template-columns": "none",
+    "grid-template-rows": "none",
+    "grid-column": "auto",
+    "grid-row": "auto",
+    "grid-area": "auto",
+    gap: "normal"
+  };
+
+  function serializeComputedStyle(computed, parentValues, canInheritFromParent) {
+    let css = "";
+    for (let index = 0; index < STYLE_PROPERTIES.length; index += 1) {
+      const name = STYLE_PROPERTIES[index];
+      const value = computed.getPropertyValue(name);
+      if (!value) continue;
+      if (canInheritFromParent && INHERITED_STYLE_PROPERTIES.has(name) && parentValues[name] === value) continue;
+      if (DEFAULT_STYLE_VALUES[name] === value) continue;
+      css += `${name}:${value};`;
+    }
+    return css;
+  }
+
   function snapshot(host, document, pageWindow) {
+    if (!host || !host.parentElement)
+      throw Object.assign(new Error("Screenshot host is detached"), { code: "trialScreenshotFailed" });
     const stage = document.createElement("div");
     stage.dataset.trialScreenshotStage = "";
     stage.dataset.mwiInternalStage = "true";
@@ -126,9 +208,15 @@
           else element.append(layer);
       }
       const nodes = [copy, ...copy.querySelectorAll("*")];
+      const computedByNode = new Map();
       const styles = nodes.map((element) => {
         const computed = pageWindow.getComputedStyle(element);
-        return STYLE_PROPERTIES.map((name) => `${name}:${computed.getPropertyValue(name)};`).join("");
+        const parentValues = element !== copy ? computedByNode.get(element.parentElement) : null;
+        const canInherit = Boolean(parentValues && INHERIT_SAFE_TAGS.has(element.tagName));
+        const inheritedSnapshot = {};
+        for (const prop of INHERITED_STYLE_PROPERTIES) inheritedSnapshot[prop] = computed.getPropertyValue(prop);
+        computedByNode.set(element, inheritedSnapshot);
+        return serializeComputedStyle(computed, parentValues, canInherit);
       });
       nodes.forEach((element, index) => {
         element.style.cssText = styles[index];
@@ -165,8 +253,8 @@
       if (!sources.has(url.href)) sources.set(url.href, []);
       sources.get(url.href).push({ use, id });
     }
-    let index = 0;
-    for (const [url, entries] of sources) {
+    const sourceEntries = [...sources.entries()];
+    for (const [url] of sourceEntries) {
       if (!spriteCache.has(url)) {
         const pending = (async () => {
           const controller = new pageWindow.AbortController();
@@ -184,12 +272,17 @@
         spriteCache.set(url, pending);
         pending.catch(() => spriteCache.delete(url));
       }
-      let source;
-      try {
-        source = await spriteCache.get(url);
-      } catch (error) {
-        throw Object.assign(error, { code: "trialScreenshotIconFailed" });
-      }
+    }
+    let resolvedSources;
+    try {
+      resolvedSources = await Promise.all(sourceEntries.map(([url]) => spriteCache.get(url)));
+    } catch (error) {
+      throw Object.assign(error, { code: "trialScreenshotIconFailed" });
+    }
+    let index = 0;
+    for (let sourceIndex = 0; sourceIndex < sourceEntries.length; sourceIndex += 1) {
+      const [, entries] = sourceEntries[sourceIndex];
+      const source = resolvedSources[sourceIndex];
       const prefix = `mwi-image-${index++}-`;
       const defs = image.createElementNS("http://www.w3.org/2000/svg", "defs");
       const included = new Set();

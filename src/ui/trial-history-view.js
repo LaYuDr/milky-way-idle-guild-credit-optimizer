@@ -89,6 +89,11 @@
       isPlain: () => screenshotMode || simpleNames,
       gameIcon
     });
+    let selectedGuildScope = savedView.selectedGuildScope || "";
+    let lastObservedGuildId = "";
+    let guildScopes = [];
+    let activeGuildScope = null;
+    let scopedRecords = [];
     let selectedWeek = savedView.selectedWeek || "";
     let selectedProject = savedView.selectedProject || "";
     let resetScroll = false;
@@ -111,7 +116,12 @@
     let displaySettings = displayApi.normalize(pluginStorage.loadTrialDisplay());
     const unsaved = new Map();
     const spriteBases = {};
+    const spriteDomChecked = new Set();
     let spriteLoadPromise = null;
+    let cachedMembersRecords = null;
+    let cachedMembers = null;
+    let cachedRankingsRecords = null;
+    let cachedRankings = null;
     let disposed = false;
     let displayedMembers = [];
     let highlightedMember = null;
@@ -143,20 +153,47 @@
       return gameIcon(sprite, symbol, "mwi-trial-profile-icon");
     }
 
+    function getHistoryMembers() {
+      if (cachedMembersRecords !== scopedRecords) {
+        cachedMembersRecords = scopedRecords;
+        cachedMembers = trialHistoryApi.historyMembers(scopedRecords);
+      }
+      return cachedMembers;
+    }
+
+    function getPlayerRankings() {
+      if (cachedRankingsRecords !== scopedRecords) {
+        cachedRankingsRecords = scopedRecords;
+        cachedRankings = trialHistoryApi.playerRankings(scopedRecords);
+      }
+      return cachedRankings;
+    }
+
     function gameIcon(sprite, symbol, className) {
       if (!/^[a-z0-9_]+$/.test(symbol || "")) return "";
-      const nativeChatBase =
-        sprite === "chat_icons_sprite"
-          ? domApi.findSpriteBaseHref(document.querySelector('[class*="CharacterName_chatIcon__"]'), sprite)
-          : "";
-      let base = nativeChatBase || spriteBases[sprite] || domApi.findSpriteBaseHref(document, sprite);
-      if (base) spriteBases[sprite] = base;
-      else if (!spriteLoadPromise && pageWindow.fetch && pageWindow.location?.origin) {
+      let base = spriteBases[sprite] || "";
+      if (!spriteDomChecked.has(sprite)) {
+        spriteDomChecked.add(sprite);
+        if (sprite === "chat_icons_sprite") {
+          const nativeChatBase = domApi.findSpriteBaseHref(
+            document.querySelector('[class*="CharacterName_chatIcon__"]'),
+            sprite
+          );
+          if (nativeChatBase) base = nativeChatBase;
+        }
+        if (!base) base = domApi.findSpriteBaseHref(document, sprite);
+        if (base) spriteBases[sprite] = base;
+      }
+      if (!base && !spriteLoadPromise && pageWindow.fetch && pageWindow.location?.origin) {
         spriteLoadPromise = pageWindow
           .fetch(new URL("/asset-manifest.json", pageWindow.location.origin).href, { cache: "force-cache" })
-          .then((response) => (response.ok ? response.json() : null))
+          .then((response) => {
+            if (!response.ok) throw new Error("manifest unavailable");
+            return response.json();
+          })
           .then((manifest) => {
-            for (const sprite of [
+            if (!manifest || typeof manifest !== "object") throw new Error("invalid manifest");
+            for (const spriteName of [
               "skills_sprite",
               "items_sprite",
               "abilities_sprite",
@@ -164,17 +201,19 @@
               "misc_sprite",
               "chat_icons_sprite"
             ]) {
-              const reference = domApi.spriteBaseFromAssetManifest(manifest, sprite);
+              const reference = domApi.spriteBaseFromAssetManifest(manifest, spriteName);
               // A cached manifest can predate the running game. Never replace a
               // sprite URL already observed in the native DOM with that cache.
-              if (reference && !spriteBases[sprite])
-                spriteBases[sprite] = new URL(reference, pageWindow.location.origin).href;
+              if (reference && !spriteBases[spriteName])
+                spriteBases[spriteName] = new URL(reference, pageWindow.location.origin).href;
             }
             const panel = getPanel();
             if (!disposed && panel?.isConnected && !panel.hidden && panel.dataset.activeView === "trials")
               refresh(panel, { skipCapture: true });
           })
-          .catch(() => {});
+          .catch(() => {
+            spriteLoadPromise = null;
+          });
       }
       return base
         ? `<svg class="${className}" width="20" height="20" aria-hidden="true" focusable="false"><use href="${escapeHtml(`${base}#${symbol}`)}" width="100%" height="100%"></use></svg>`
@@ -198,18 +237,37 @@
       getContext: () => getBridge()?.trialHistoryContext
     });
 
+    function syncGuildScopes() {
+      const context = getBridge()?.trialHistoryContext;
+      const liveGuildId = context?.guild?.id != null && String(context.guild.id) ? String(context.guild.id) : "";
+      if (liveGuildId && liveGuildId !== lastObservedGuildId) {
+        selectedGuildScope = JSON.stringify(["guild", liveGuildId]);
+        lastObservedGuildId = liveGuildId;
+      } else if (!liveGuildId && lastObservedGuildId) {
+        lastObservedGuildId = "";
+      }
+      guildScopes = trialHistoryApi.guildScopes(records, context);
+      activeGuildScope =
+        guildScopes.find((scope) => scope.key === selectedGuildScope) ||
+        guildScopes.find((scope) => scope.current) ||
+        guildScopes[0] ||
+        null;
+      selectedGuildScope = activeGuildScope?.key || "";
+      scopedRecords = activeGuildScope
+        ? trialHistoryApi.filterRecordsByGuildScope(records, activeGuildScope.key)
+        : records;
+      multipleGuilds = guildScopes.length > 1;
+    }
+
     function reload() {
       const loaded = pluginStorage.loadTrialHistory();
       loadFailed = loaded.failed;
       const merged = new Map(loaded.records.map((record) => [record.key, record]));
       for (const [key, record] of unsaved) merged.set(key, record);
       records = Array.from(merged.values()).sort(trialHistoryApi.compareSnapshots);
+      syncGuildScopes();
       signupWarning.refresh();
       onRecordsChanged();
-      multipleGuilds =
-        new Set(
-          records.map((record) => JSON.stringify([record.guildId, record.guildId == null ? record.guildName : null]))
-        ).size > 1;
     }
 
     function capture() {
@@ -300,8 +358,8 @@
         conflicts: count("conflict")
       };
       let markup = `<div class="mwi-trial-fullscreen-bar"><strong>${escapeHtml(t("trialHistory"))}</strong><button type="button" data-trial-fullscreen aria-pressed="${isFullscreen()}"${fullscreenBusy ? " disabled" : ""}>${escapeHtml(t("trialFullscreenExit"))}</button></div><section class="mwi-trial-import" aria-label="${escapeHtml(t("trialDataTransfer"))}" aria-busy="${importBusy}">
-        <header class="mwi-trial-toolbar"><div class="mwi-trial-heading"><h2>${escapeHtml(t("trialHistory"))}</h2><p class="mwi-trial-notice" data-state="${unsaved.size || loadFailed ? "warning" : "saved"}" role="status" aria-live="polite">${escapeHtml(t(unsaved.size ? "trialSaveFailed" : loadFailed ? "trialLoadFailed" : "trialSavedCount", { count: records.length }))}</p></div><div class="mwi-trial-controls"><button type="button" data-trial-fullscreen aria-pressed="${isFullscreen()}"${fullscreenBusy ? " disabled" : ""}>${escapeHtml(t(isFullscreen() ? "trialFullscreenExit" : "trialFullscreenEnter"))}</button><button type="button" data-trial-simple-names aria-pressed="${simpleNames}">${escapeHtml(t("trialSimpleNames"))}</button><button type="button" data-trial-screenshot-mode aria-pressed="${screenshotMode}">${escapeHtml(t(screenshotMode ? "trialScreenshotExit" : "trialScreenshotMode"))}</button><button type="button" data-trial-image="copy"${screenshotBusy || !records.length ? " disabled" : ""}>${escapeHtml(t("trialScreenshotCopy"))}</button><button type="button" data-trial-image="download"${screenshotBusy || !records.length ? " disabled" : ""}>${escapeHtml(t("trialScreenshotDownload"))}</button><button type="button" data-role="trial-import-open"${importBusy ? " disabled" : ""}>${escapeHtml(t("trialImport"))}</button>
-        <button type="button" data-role="trial-export"${records.length ? "" : ` disabled title="${escapeHtml(t("trialHistoryEmpty"))}"`}>${escapeHtml(t("trialExport"))}</button>${pluginStorage.trialRecoveryBackupCount?.() ? `<button type="button" data-role="trial-recovery-export">${escapeHtml(t("trialRecoveryExport"))}</button>` : ""}</div></header>
+        <header class="mwi-trial-toolbar"><div class="mwi-trial-heading"><h2>${escapeHtml(t("trialHistory"))}</h2><p class="mwi-trial-notice" data-state="${unsaved.size || loadFailed ? "warning" : "saved"}" role="status" aria-live="polite">${escapeHtml(t(unsaved.size ? "trialSaveFailed" : loadFailed ? "trialLoadFailed" : "trialSavedCount", { count: scopedRecords.length }))}</p></div><div class="mwi-trial-controls"><button type="button" data-trial-fullscreen aria-pressed="${isFullscreen()}"${fullscreenBusy ? " disabled" : ""}>${escapeHtml(t(isFullscreen() ? "trialFullscreenExit" : "trialFullscreenEnter"))}</button><button type="button" data-trial-simple-names aria-pressed="${simpleNames}">${escapeHtml(t("trialSimpleNames"))}</button><button type="button" data-trial-screenshot-mode aria-pressed="${screenshotMode}">${escapeHtml(t(screenshotMode ? "trialScreenshotExit" : "trialScreenshotMode"))}</button><button type="button" data-trial-image="copy"${screenshotBusy || !scopedRecords.length ? " disabled" : ""}>${escapeHtml(t("trialScreenshotCopy"))}</button><button type="button" data-trial-image="download"${screenshotBusy || !scopedRecords.length ? " disabled" : ""}>${escapeHtml(t("trialScreenshotDownload"))}</button><button type="button" data-role="trial-import-open"${importBusy ? " disabled" : ""}>${escapeHtml(t("trialImport"))}</button>
+        <button type="button" data-role="trial-export"${scopedRecords.length ? "" : ` disabled title="${escapeHtml(t("trialHistoryEmpty"))}"`}>${escapeHtml(t(multipleGuilds ? "trialExportGuild" : "trialExport"))}</button>${multipleGuilds ? `<button type="button" data-role="trial-export-all"${records.length ? "" : ` disabled title="${escapeHtml(t("trialHistoryEmpty"))}"`}>${escapeHtml(t("trialExport"))}</button>` : ""}${pluginStorage.trialRecoveryBackupCount?.() ? `<button type="button" data-role="trial-recovery-export">${escapeHtml(t("trialRecoveryExport"))}</button>` : ""}</div></header>
 
         <p class="mwi-trial-help" data-trial-fullscreen-status role="status" aria-live="polite">${escapeHtml(fullscreenNotice ? t(fullscreenNotice) : "")}</p>
         <p class="mwi-trial-help" data-trial-image-status role="status" aria-live="polite">${escapeHtml(screenshotBusy ? t("trialScreenshotWorking") : screenshotNotice ? t(screenshotNotice) : "")}</p>
@@ -326,7 +384,7 @@
       importPreview = null;
       importNotice = null;
       importBusy = true;
-      refresh(panel);
+      refresh(panel, { skipCapture: true });
       try {
         if (file.size > trialHistoryApi.MAX_IMPORT_BYTES)
           throw Object.assign(new Error(), { code: "trialImportTooLarge" });
@@ -345,7 +403,7 @@
       }
       if (revision !== importRevision) return;
       importBusy = false;
-      refresh(panel);
+      refresh(panel, { skipCapture: true });
       const next =
         panel.querySelector('[data-role="trial-import-confirm"]:not(:disabled)') ||
         panel.querySelector('[data-role="trial-import-cancel"]') ||
@@ -389,6 +447,7 @@
       result.conflicts += plan.filter((entry) => entry.status === "conflict").length;
       if (result.status === "imported") {
         if (result.added + result.dated + result.recovered) {
+          selectedGuildScope = trialHistoryApi.recordGuildScope(additions[0]).key;
           selectedWeek = trialHistoryApi.historyWeeks([additions[0]])[0].key;
           selectedProject = trialHistoryApi.historyProjectKey(additions[0]);
           resetScroll = true;
@@ -426,6 +485,7 @@
       viewSaveFailed =
         pluginStorage.saveTrialViewState?.({
           mode,
+          selectedGuildScope,
           screenshotMode,
           simpleNames,
           selectedWeek,
@@ -476,8 +536,9 @@
     function readPlayerProfile(panel, force = false) {
       const revision = ++profileRevision;
       const member = selectedMember;
+      let settledSync = false;
+      let inRequest = true;
       profileState = { status: "loading" };
-      refresh(panel);
       const receive = (result) => {
         if (disposed || revision !== profileRevision || mode !== "player" || selectedMember !== member) return;
         if (result.status === "ready") {
@@ -485,11 +546,15 @@
           if (member.id !== null && identity.id !== null && member.id !== identity.id) result = { status: "mismatch" };
         }
         profileState = result;
-        refresh(panel);
+        if (inRequest) settledSync = true;
+        else refresh(panel, { skipCapture: true });
       };
       const name =
         member.id != null ? getBridge()?.trialHistoryContext?.members?.[member.id]?.name || member.name : member.name;
-      if (getBridge()?.requestProfile?.(name, receive, force) !== true) receive({ status: "unavailable" });
+      const requested = getBridge()?.requestProfile?.(name, receive, force) === true;
+      inRequest = false;
+      if (!requested && !settledSync) profileState = { status: "unavailable" };
+      refresh(panel, { skipCapture: true });
     }
 
     function leavePlayer() {
@@ -583,7 +648,7 @@
       displaySettingsOpen = true;
       // Once hidden, an old sort must not silently reappear when a column is restored.
       for (const [key, sort] of tableSorts) if (!displaySettings[sort.field]) tableSorts.delete(key);
-      refresh(panel);
+      refresh(panel, { skipCapture: true });
       panel.querySelector(focusSelector)?.focus({ preventScroll: true });
     }
 
@@ -725,12 +790,30 @@
       return `<details class="mwi-trial-player-picker mwi-trial-choice-field" ${playerPickerOpen ? "open" : ""}><summary>${escapeHtml(selectedMember ? t("trialPlayerSwitch", { name: formatMemberName(selectedMember) }) : t("trialPlayerFind"))}</summary>${searchForm}<div id="mwi-trial-player-results">${renderPlayerResults(members, current)}</div></details>`;
     }
 
+    function renderGuildScopeSwitcher() {
+      if (guildScopes.length <= 1) return "";
+      const buttons = guildScopes
+        .map((scope) => {
+          const baseName =
+            scope.kind === "manual"
+              ? scope.name
+                ? `${scope.name} · ${t("trialManualSource")}`
+                : t("trialManualGuildScope")
+              : scope.name || t("trialUnknownGuild");
+          const currentSuffix = scope.current ? ` · ${t("trialCurrentGuildBadge")}` : "";
+          const label = `${baseName}${currentSuffix} (${scope.count})`;
+          return `<button type="button" data-trial-guild-scope="${escapeHtml(scope.key)}" aria-pressed="${scope.key === selectedGuildScope}"><span>${escapeHtml(label)}</span></button>`;
+        })
+        .join("");
+      return `<div class="mwi-trial-guild-scope" data-role="trial-guild-scope-field"><span id="mwi-trial-guild-scope-label">${escapeHtml(t("trialChooseGuild"))}</span><div class="mwi-trial-choices" data-role="trial-guild-scope" data-trial-scroll-id="choice-guild" role="group" aria-labelledby="mwi-trial-guild-scope-label">${buttons}</div></div>`;
+    }
+
     function filterPlayerResults(host) {
       const input = host.querySelector("[data-trial-player-search]");
       if (!input) return;
       playerSearch = input.value;
       persistView();
-      const members = trialHistoryApi.historyMembers(records);
+      const members = getHistoryMembers();
       const current =
         host.querySelector('[data-trial-choice="player"][aria-pressed="true"]')?.value ||
         members.find((member) => selectedMember && trialHistoryApi.sameMember(member, selectedMember))?.key ||
@@ -752,7 +835,7 @@
       if (fromIndex < 0 || fromIndex === toIndex || toIndex < 0 || toIndex >= rankingOrder.length) return;
       rankingOrder = sortableApi.reorderByIndex(rankingOrder, fromIndex, toIndex);
       rankingOrderSaveFailed = !pluginStorage.saveTrialRankingOrder(rankingOrder);
-      refresh(panel);
+      refresh(panel, { skipCapture: true });
       const handle = panel.querySelector(`[data-trial-ranking-drag="${key}"]`);
       handle?.focus({ preventScroll: true });
       handle?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -776,8 +859,10 @@
       // Cancel detached drags before a native update replaces the view.
       bindRankingSortable(panel);
       profileTooltip?.hide();
+      spriteDomChecked.clear();
       if (!options?.skipCapture) capture();
-      renderMemberName.refresh(records, getBridge()?.trialHistoryContext);
+      else syncGuildScopes();
+      renderMemberName.refresh(scopedRecords, getBridge()?.trialHistoryContext);
       const host = panel?.querySelector('[data-role="trials-view"]');
       if (!host) return;
       for (const section of host.querySelectorAll("[data-trial-profile-section]"))
@@ -794,22 +879,24 @@
           [el.scrollLeft, el.scrollTop]
         ])
       );
-      const weeks = trialHistoryApi.historyWeeks(records);
+      const isCurrentGuildScope = !activeGuildScope || activeGuildScope.current;
       const details = getBridge()?.trialHistoryContext?.details || {};
-      const projects = trialHistoryApi.historyProjects(records, details);
-      const week = weeks.find((entry) => entry.key === selectedWeek) || weeks[0];
-      const project = projects.find((entry) => entry.key === selectedProject) || projects[0];
-      selectedWeek = week?.key || "";
-      selectedProject = project?.key || "";
-      // Restore navigation only to identities present in the saved history or current guild.
+      const weeks = mode === "week" ? trialHistoryApi.historyWeeks(scopedRecords) : null;
+      const projects = mode === "project" ? trialHistoryApi.historyProjects(scopedRecords, details) : null;
+      const week = weeks ? weeks.find((entry) => entry.key === selectedWeek) || weeks[0] : null;
+      const project = projects ? projects.find((entry) => entry.key === selectedProject) || projects[0] : null;
+      if (weeks) selectedWeek = week?.key || "";
+      if (projects) selectedProject = project?.key || "";
+      // Restore navigation only to identities present in the selected guild scope or current guild.
       // Profile contents remain live reads: a reload does not silently request a profile.
       if (
         selectedMember &&
-        records.length &&
-        !trialHistoryApi.historyMembers(records).some((member) => trialHistoryApi.sameMember(member, selectedMember)) &&
-        !Object.entries(getBridge()?.trialHistoryContext?.members || {}).some(([id, member]) =>
-          trialHistoryApi.sameMember({ id, name: member.name }, selectedMember)
-        )
+        (scopedRecords.length || !isCurrentGuildScope) &&
+        !getHistoryMembers().some((member) => trialHistoryApi.sameMember(member, selectedMember)) &&
+        (!isCurrentGuildScope ||
+          !Object.entries(getBridge()?.trialHistoryContext?.members || {}).some(([id, member]) =>
+            trialHistoryApi.sameMember({ id, name: member.name }, selectedMember)
+          ))
       ) {
         selectedMember = null;
         playerPickerOpen = true;
@@ -817,9 +904,10 @@
       persistView();
       let markup = renderImport();
       if (viewSaveFailed) markup += `<p role="status">${escapeHtml(t("trialDisplaySaveFailed"))}</p>`;
+      markup += renderGuildScopeSwitcher();
       markup += `<div class="mwi-trial-display-controls"><div class="mwi-trial-mode" role="group" aria-label="${escapeHtml(t("trialDisplayMode"))}">${["week", "project", "player"].map((value) => `<button type="button" data-trial-mode="${value}" aria-pressed="${mode === value}">${escapeHtml(t(value === "week" ? "trialByWeek" : value === "project" ? "trialByProject" : "trialByPlayer"))}</button>`).join("")}</div>`;
       if (mode === "player") {
-        const members = trialHistoryApi.historyMembers(records);
+        const members = getHistoryMembers();
         const selectedKey = selectedMember
           ? JSON.stringify([selectedMember.id === null ? "name" : "id", selectedMember.id ?? selectedMember.name])
           : "";
@@ -830,9 +918,11 @@
         markup += "</div>";
         if (!selectedMember)
           markup += playerRenderer.renderRankings({
-            records,
+            records: scopedRecords,
+            players: getPlayerRankings(),
             rankingOrder,
-            orderSaveFailed: rankingOrderSaveFailed
+            orderSaveFailed: rankingOrderSaveFailed,
+            showCurrentMembership: isCurrentGuildScope
           });
         markup += renderPlayerPicker(members, current) + (selectedMember ? renderDisplaySettings() : "");
         host.innerHTML =
@@ -841,11 +931,11 @@
             ? playerRenderer.render({
                 member: selectedMember,
                 projects: trialHistoryApi.playerProjectOverview(
-                  records,
+                  scopedRecords,
                   selectedMember,
                   getBridge()?.trialHistoryContext?.details || {}
                 ),
-                weeks: trialHistoryApi.memberHistory(records, selectedMember),
+                weeks: trialHistoryApi.memberHistory(scopedRecords, selectedMember),
                 profileState,
                 profileSectionsOpen
               })
@@ -865,8 +955,10 @@
         }
         return;
       }
-      if (!records.length) {
-        host.innerHTML = markup + `</div><p class="mwi-status">${escapeHtml(t("trialHistoryEmpty"))}</p>`;
+      if (!scopedRecords.length) {
+        host.innerHTML =
+          markup +
+          `</div><p class="mwi-status">${escapeHtml(t(records.length && activeGuildScope ? "trialGuildScopeEmpty" : "trialHistoryEmpty"))}</p>`;
         return;
       }
       if (mode === "week") {
@@ -954,12 +1046,13 @@
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      pageWindow.setTimeout(() => pageWindow.URL.revokeObjectURL(url), 0);
+      pageWindow.setTimeout(() => pageWindow.URL.revokeObjectURL(url), 10000);
     }
 
-    function exportHistory() {
+    function exportHistory(all = false) {
       capture();
-      downloadHistoryJson({ schemaVersion: 2, records }, "guild-trial-history.json");
+      const targetRecords = all || !multipleGuilds ? records : scopedRecords;
+      downloadHistoryJson({ schemaVersion: 2, records: targetRecords }, "guild-trial-history.json");
     }
 
     function exportRecoveryBackups(panel) {
@@ -974,7 +1067,7 @@
         );
       } catch (_) {
         importNotice = { key: "trialRecoveryExportFailed", values: {} };
-        refresh(panel);
+        refresh(panel, { skipCapture: true });
       }
     }
 
@@ -985,7 +1078,7 @@
       const update = () => {
         if (disposed || !host.isConnected) return;
         for (const button of host.querySelectorAll("[data-trial-image]"))
-          button.disabled = screenshotBusy || !records.length;
+          button.disabled = screenshotBusy || !scopedRecords.length;
         const status = host.querySelector("[data-trial-image-status]");
         if (status) status.textContent = t(screenshotBusy ? "trialScreenshotWorking" : screenshotNotice);
       };
@@ -1157,7 +1250,7 @@
           if (mode === "week") selectedWeek = next.value;
           else selectedProject = next.value;
           resetScroll = true;
-          refresh(panel);
+          refresh(panel, { skipCapture: true });
           // Keep the gesture latched across the render and land at the near edge.
           edgeGesture.key = `${mode}:${selectedWeek}:${selectedProject}:${railId}`;
           const destination = host.querySelector(`#${railId}`);
@@ -1167,7 +1260,13 @@
         },
         { passive: false }
       );
-      host.addEventListener("scroll", () => updateScrollButtons(host), true);
+      host.addEventListener(
+        "scroll",
+        (event) => {
+          if (event.target?.classList?.contains("mwi-trial-rail")) updateScrollButtons(host);
+        },
+        true
+      );
       host.addEventListener("click", (event) => {
         if (event.target.closest("[data-trial-fullscreen]")) {
           void toggleFullscreen(host);
@@ -1193,7 +1292,7 @@
         }
         if (event.target.closest("[data-trial-simple-names]")) {
           simpleNames = !simpleNames;
-          refresh(panel);
+          refresh(panel, { skipCapture: true });
           host.querySelector("[data-trial-simple-names]")?.focus({ preventScroll: true });
           return;
         }
@@ -1201,8 +1300,21 @@
           screenshotMode = !screenshotMode;
           playerSearch = "";
           playerSearchComposing = false;
-          refresh(panel);
+          refresh(panel, { skipCapture: true });
           host.querySelector("[data-trial-screenshot-mode]")?.focus({ preventScroll: true });
+          return;
+        }
+        const guildScopeButton = event.target.closest("[data-trial-guild-scope]");
+        if (guildScopeButton) {
+          const nextScope = guildScopeButton.dataset.trialGuildScope || "";
+          if (nextScope !== selectedGuildScope) {
+            selectedGuildScope = nextScope;
+            leavePlayer();
+            profileState = { status: "unavailable" };
+            resetScroll = true;
+            refresh(panel, { skipCapture: true });
+          }
+          host.querySelector('[data-trial-guild-scope][aria-pressed="true"]')?.focus({ preventScroll: true });
           return;
         }
         const rankingPlayer = event.target.closest("[data-trial-ranking-player]");
@@ -1210,7 +1322,7 @@
           const member = (
             rankingPlayer.closest('[data-trial-ranking-column="joinedAt"]')
               ? trialHistoryApi.currentMembershipRankings(getBridge()?.trialHistoryContext)
-              : trialHistoryApi.playerRankings(records)
+              : getPlayerRankings()
           ).find((entry) => entry.key === rankingPlayer.dataset.trialRankingPlayer);
           if (!member?.name) return;
           playerReturn = {
@@ -1241,7 +1353,7 @@
         if (sortButton) {
           const { trialSort: field, trialSortKey: key, trialSortNext: direction } = sortButton.dataset;
           tableSorts.set(key, { field, direction });
-          refresh(panel);
+          refresh(panel, { skipCapture: true });
           [...host.querySelectorAll("[data-trial-sort]")]
             .find((button) => button.dataset.trialSortKey === key && button.dataset.trialSort === field)
             ?.focus({ preventScroll: true });
@@ -1284,7 +1396,7 @@
         if (event.target.closest("[data-trial-player-back]")) {
           leavePlayer();
           mode = playerReturn?.mode || "week";
-          refresh(panel);
+          refresh(panel, { skipCapture: true });
           for (const [key, left, top] of playerReturn?.scroll || []) {
             const element = [...host.querySelectorAll("[data-trial-scroll-id]")].find(
               (el) => el.dataset.trialScrollId === key
@@ -1319,7 +1431,7 @@
             selectedProject = jump.dataset.trialJumpProject;
           }
           resetScroll = true;
-          refresh(panel);
+          refresh(panel, { skipCapture: true });
           host.querySelector('[data-trial-choice][aria-pressed="true"]')?.focus({ preventScroll: true });
           return;
         }
@@ -1327,7 +1439,7 @@
         if (choice) {
           resetScroll = true;
           if (choice.dataset.trialChoice === "player") {
-            const member = trialHistoryApi.historyMembers(records).find((entry) => entry.key === choice.value);
+            const member = getHistoryMembers().find((entry) => entry.key === choice.value);
             if (!member) return;
             selectedMember = { id: member.id, name: member.name };
             playerPickerOpen = false;
@@ -1337,11 +1449,12 @@
           } else {
             if (choice.dataset.trialChoice === "week") selectedWeek = choice.value;
             else selectedProject = choice.value;
-            refresh(panel);
+            refresh(panel, { skipCapture: true });
           }
           const active = host.querySelector('[data-trial-choice][aria-pressed="true"]');
           active?.focus({ preventScroll: true });
           revealChoice(active);
+          return;
         }
         const modeButton = event.target.closest("[data-trial-mode]");
         if (modeButton) {
@@ -1360,28 +1473,45 @@
             mode = nextMode;
           } else if (mode === "player" && selectedMember) leavePlayer();
           resetScroll = true;
-          refresh(panel);
+          refresh(panel, { skipCapture: true });
           host.querySelector(`[data-trial-mode="${mode}"]`)?.focus();
+          return;
         }
         const scrollButton = event.target.closest("[data-trial-scroll]");
         if (scrollButton) {
           const rail = host.querySelector(`#mwi-trial-rail-${scrollButton.dataset.trialScroll}`);
           rail?.scrollBy({ left: Number(scrollButton.dataset.step) * rail.clientWidth * 0.85 });
           updateScrollButtons(host);
+          return;
         }
-        if (event.target.closest('[data-role="trial-import-open"]'))
+        if (event.target.closest('[data-role="trial-import-open"]')) {
           host.querySelector('[data-role="trial-import-file"]').click();
-        if (event.target.closest('[data-role="trial-import-confirm"]')) confirmImport(panel);
+          return;
+        }
+        if (event.target.closest('[data-role="trial-import-confirm"]')) {
+          confirmImport(panel);
+          return;
+        }
         if (event.target.closest('[data-role="trial-import-cancel"]')) {
           importRevision += 1;
           importPreview = null;
           importBusy = false;
           importNotice = null;
-          refresh(panel);
+          refresh(panel, { skipCapture: true });
           host.querySelector('[data-role="trial-import-open"]')?.focus();
+          return;
         }
-        if (event.target.closest('[data-role="trial-export"]')) exportHistory();
-        if (event.target.closest('[data-role="trial-recovery-export"]')) exportRecoveryBackups(panel);
+        if (event.target.closest('[data-role="trial-export"]')) {
+          exportHistory(false);
+          return;
+        }
+        if (event.target.closest('[data-role="trial-export-all"]')) {
+          exportHistory(true);
+          return;
+        }
+        if (event.target.closest('[data-role="trial-recovery-export"]')) {
+          exportRecoveryBackups(panel);
+        }
       });
     }
     const onStats = () => {

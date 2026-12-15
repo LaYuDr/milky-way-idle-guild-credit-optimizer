@@ -30,8 +30,8 @@
     }
     const label = (key, values) => escapeHtml(t(key, values));
     const size = (entries) => `${(transferApi.byteSize(entries) / 1024).toFixed(1)} KiB`;
-    function render() {
-      let markup = `<section class="mwi-settings-block" data-cache-transfer aria-labelledby="mwi-cache-title" aria-busy="${busy}"><div class="mwi-settings-block-heading"><h4 id="mwi-cache-title">${label("cacheTitle")}</h4></div><p class="mwi-trial-help">${label("cacheScope")}</p><p class="mwi-trial-help">${label("cacheBoundary")}</p>`;
+    function renderBody() {
+      let markup = `<div class="mwi-settings-block-heading"><h4 id="mwi-cache-title">${label("cacheTitle")}</h4></div><p class="mwi-trial-help">${label("cacheScope")}</p><p class="mwi-trial-help">${label("cacheBoundary")}</p>`;
       if (phase === "verify" || phase === "import") markup += `<p class="mwi-trial-notice">${label("cachePaused")}</p>`;
       if (phase === "done") {
         markup += `<button type="button" data-cache-action="reload">${label("cacheReload")}</button>`;
@@ -40,22 +40,36 @@
       } else {
         markup += `<div class="mwi-trial-controls"><button type="button" data-cache-action="export"${busy ? " disabled" : ""}>${label("cacheExport")}</button><button type="button" data-cache-action="export-clear"${busy ? " disabled" : ""}>${label("cacheExportClear")}</button></div><label class="mwi-settings-switch-copy" for="mwi-cache-import">${label("cacheImport")}</label><input id="mwi-cache-import" data-cache-file="import" type="file" style="width:100%;max-width:100%;min-width:0" accept=".json,application/json"${busy ? " disabled" : ""}>`;
         if (phase === "import") {
-          const count = (status) => plan.entries.filter((entry) => entry.status === status).length;
-          markup += `<div data-cache-preview><p class="mwi-trial-meta">${label("cacheImportSummary", { added: count("new"), duplicates: count("duplicate"), conflicts: count("conflict"), size: size(plan.entries) })}</p><p class="mwi-trial-help">${label("cacheImportHint")}</p><ul class="mwi-trial-import-list" tabindex="0" aria-label="${label("cacheImportPreview")}">${plan.entries.map((entry) => `<li><strong>${label(`cacheStatus_${entry.status}`)}</strong><span style="overflow-wrap:anywhere">${escapeHtml(entry.key)}</span></li>`).join("")}</ul>${count("conflict") ? `<label class="mwi-settings-switch"><span class="mwi-settings-switch-copy">${label("cacheOverwrite")}</span><input data-cache-overwrite type="checkbox"${overwrite ? " checked" : ""}${busy ? " disabled" : ""}></label>` : ""}<div class="mwi-trial-controls"><button type="button" data-cache-action="import"${busy || !(count("new") + (overwrite ? count("conflict") : 0)) ? " disabled" : ""}>${label(overwrite && count("conflict") ? "cachePrepareReplace" : "cacheConfirmImport")}</button><button type="button" data-cache-action="cancel"${busy ? " disabled" : ""}>${label("cacheCancel")}</button></div></div>`;
+          let added = 0;
+          let duplicates = 0;
+          let conflicts = 0;
+          for (const entry of plan.entries) {
+            if (entry.status === "new") added += 1;
+            else if (entry.status === "duplicate") duplicates += 1;
+            else if (entry.status === "conflict") conflicts += 1;
+          }
+          markup += `<div data-cache-preview><p class="mwi-trial-meta">${label("cacheImportSummary", { added, duplicates, conflicts, size: size(plan.entries) })}</p><p class="mwi-trial-help">${label("cacheImportHint")}</p><ul class="mwi-trial-import-list" tabindex="0" aria-label="${label("cacheImportPreview")}">${plan.entries.map((entry) => `<li><strong>${label(`cacheStatus_${entry.status}`)}</strong><span style="overflow-wrap:anywhere">${escapeHtml(entry.key)}</span></li>`).join("")}</ul>${conflicts ? `<label class="mwi-settings-switch"><span class="mwi-settings-switch-copy">${label("cacheOverwrite")}</span><input data-cache-overwrite type="checkbox"${overwrite ? " checked" : ""}${busy ? " disabled" : ""}></label>` : ""}<div class="mwi-trial-controls"><button type="button" data-cache-action="import"${busy || !(added + (overwrite ? conflicts : 0)) ? " disabled" : ""}>${label(overwrite && conflicts ? "cachePrepareReplace" : "cacheConfirmImport")}</button><button type="button" data-cache-action="cancel"${busy ? " disabled" : ""}>${label("cacheCancel")}</button></div></div>`;
         }
       }
       return (
         markup +
-        `<p class="mwi-settings-status" data-cache-status role="status" aria-live="polite" aria-atomic="true">${notice.key ? label(notice.key, notice.values) : ""}</p></section>`
+        `<p class="mwi-settings-status" data-cache-status role="status" aria-live="polite" aria-atomic="true">${notice.key ? label(notice.key, notice.values) : ""}</p>`
       );
+    }
+    function render() {
+      return `<section class="mwi-settings-block" data-cache-transfer aria-labelledby="mwi-cache-title" aria-busy="${busy}">${renderBody()}</section>`;
     }
     function refresh() {
       const host = document.querySelector("[data-cache-transfer]");
       if (!host) return;
       const focused = document.activeElement;
-      const action = host.contains(focused) ? focused?.dataset?.cacheAction : null;
-      host.outerHTML = render();
-      if (action) document.querySelector(`[data-cache-action="${action}"]`)?.focus({ preventScroll: true });
+      const inHost = host.contains(focused);
+      const action = inHost ? focused?.dataset?.cacheAction : null;
+      const overwriteFocused = inHost && Boolean(focused?.matches?.("[data-cache-overwrite]"));
+      host.setAttribute("aria-busy", String(busy));
+      host.innerHTML = renderBody();
+      if (overwriteFocused) host.querySelector("[data-cache-overwrite]")?.focus({ preventScroll: true });
+      else if (action) host.querySelector(`[data-cache-action="${action}"]`)?.focus({ preventScroll: true });
     }
     function report(error) {
       notice = {

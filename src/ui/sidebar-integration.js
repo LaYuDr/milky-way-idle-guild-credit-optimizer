@@ -35,7 +35,8 @@
 
     function clickedTab(event) {
       const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
-      return Array.from(integration?.tabBar.children || []).find((tab) => tab.contains(target));
+      if (!target || !integration?.tabBar?.contains(target)) return null;
+      return Array.from(integration.tabBar.children || []).find((tab) => tab.contains(target));
     }
 
     function restoreFocusWrites() {
@@ -110,6 +111,7 @@
       if (!integration || !state.creditTab?.isConnected || !state.panel?.isConnected) return true;
       return records.some(({ target, addedNodes, removedNodes }) => {
         const element = target.nodeType === 1 ? target : target.parentElement;
+        if (element && element !== state.panel && state.panel.contains?.(element)) return false;
         if (element?.closest?.('[data-mwi-internal-stage="true"]')) return false;
         if (
           element === integration.panelHost &&
@@ -221,7 +223,7 @@
       if (!resume) options.onActivate?.(state.panel);
     }
 
-    function refresh() {
+    function refresh(refreshOptions) {
       if (destroyed) return false;
       if (state.creditTab?.dataset.mwiCreditSuperseded === "true") {
         destroy();
@@ -234,11 +236,6 @@
       const { tabBar, tabPrototype, panelHost, detectedLocale } = found;
       if (detectedLocale) options.onLocale?.(detectedLocale);
       const locale = getLocale();
-      const staleSelected = dom.suppressStaleMounts(found, state.creditTab, state.panel) || resumeOpen;
-      const anotherSelected = Array.from(tabBar.children).some(
-        (tab) => tab !== state.creditTab && !tab.hidden && isSelected(tab)
-      );
-      resumeOpen = false;
       const localeChanged = Boolean(state.panel && state.panelLocale && state.panelLocale !== locale);
       const currentIntegrationMatches = Boolean(
         state.panel?.isConnected &&
@@ -246,6 +243,13 @@
         state.creditTab?.isConnected &&
         state.creditTab.parentElement === tabBar
       );
+      const checkStale = refreshOptions?.periodic !== true || !currentIntegrationMatches || localeChanged || resumeOpen;
+      const staleSelected =
+        (checkStale ? dom.suppressStaleMounts(found, state.creditTab, state.panel) : false) || resumeOpen;
+      const anotherSelected = Array.from(tabBar.children).some(
+        (tab) => tab !== state.creditTab && !tab.hidden && isSelected(tab)
+      );
+      resumeOpen = false;
       if (currentIntegrationMatches && !localeChanged) {
         const label = getLabel();
         if (state.creditTab.textContent !== label) state.creditTab.textContent = label;
@@ -312,7 +316,7 @@
       documentRef.dispatchEvent(new windowRef.CustomEvent(SIDEBAR_REPLACEMENT_EVENT, { detail: OWNER }));
       documentRef.addEventListener(SIDEBAR_REPLACEMENT_EVENT, replacementRequested);
       interval = windowRef.setInterval(() => {
-        if (!documentRef.hidden) refresh();
+        if (!documentRef.hidden) refresh({ periodic: true });
       }, 3000);
       documentRef.addEventListener("visibilitychange", schedule);
       windowRef.addEventListener("pageshow", schedule);

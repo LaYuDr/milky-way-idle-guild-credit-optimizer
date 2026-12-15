@@ -46,6 +46,7 @@
 
     const SHRINE_GUIDE_STYLE_ID = "mwi-shrine-guide-native-style";
     const SHRINE_GUIDE_QUANTITY_HINT_ID = "mwi-shrine-guide-quantity-hint";
+    const creditColorByHrid = new Map(CREDIT_TYPES);
     let autofillInput = null;
     let autofillSignature = "";
 
@@ -206,16 +207,8 @@
       scheduleGuildExchangeAdvisor();
     }
 
-    function markShrineGuideNode(node, role, color) {
-      if (!node || !node.setAttribute) return false;
-      node.setAttribute("data-mwi-shrine-guide", role);
-      if (node.style) node.style.setProperty("--mwi-guide-color", color || "#63e6c8");
-      state.shrineGuideObservedNodes.add(node);
-      return true;
-    }
-
     function guideCreditColor(itemHrid) {
-      return CREDIT_TYPES.find(([candidate]) => candidate === itemHrid)?.[1] || "#63e6c8";
+      return creditColorByHrid.get(itemHrid) || "#63e6c8";
     }
 
     function visibleGuideNode(node) {
@@ -225,28 +218,46 @@
       return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
     }
 
-    function nativeUseNodes(fragment) {
+    function buildUseIndex() {
+      const byFragment = new Map();
+      for (const use of document.querySelectorAll("use")) {
+        const href = use.getAttribute("href") || use.getAttribute("xlink:href") || "";
+        const hash = href.lastIndexOf("#");
+        if (hash < 0) continue;
+        const fragment = href.slice(hash + 1);
+        let list = byFragment.get(fragment);
+        if (!list) {
+          list = [];
+          byFragment.set(fragment, list);
+        }
+        list.push(use);
+      }
+      return byFragment;
+    }
+
+    function nativeUseNodes(fragment, useIndex) {
+      if (useIndex) return useIndex.get(fragment) || [];
       return Array.from(document.querySelectorAll("use")).filter((use) => {
         const href = use.getAttribute("href") || use.getAttribute("xlink:href") || "";
         return href.endsWith(`#${fragment}`);
       });
     }
 
-    function nativeCreditCards(itemHrid) {
+    function nativeCreditCards(itemHrid, useIndex) {
       const fragment = String(itemHrid || "")
         .split("/")
         .pop();
-      return nativeUseNodes(fragment).flatMap((use) => {
+      return nativeUseNodes(fragment, useIndex).flatMap((use) => {
         const tile = use.closest('[class*="GuildPanel_guildTile"]');
         return tile && visibleGuideNode(tile) ? [tile] : [];
       });
     }
 
-    function nativeRecommendedItems(itemHrid) {
+    function nativeRecommendedItems(itemHrid, useIndex) {
       const fragment = String(itemHrid || "")
         .split("/")
         .pop();
-      return nativeUseNodes(fragment).flatMap((use) => {
+      return nativeUseNodes(fragment, useIndex).flatMap((use) => {
         const item = use.closest('[class*="Item_item"]');
         const exchangeSurface =
           item &&
@@ -255,13 +266,13 @@
       });
     }
 
-    function nativeShrineCards(plan) {
+    function nativeShrineCards(plan, useIndex) {
       const fragment = `guild_shrine_${String(plan.shrineHrid || "")
         .split("/")
         .pop()}`;
       const domainAliases =
         plan.domain === "combat" ? [t("domainCombat"), "Combat"] : [t("domainLife"), "Life", "Skilling"];
-      const cards = nativeUseNodes(fragment).flatMap((use) => {
+      const cards = nativeUseNodes(fragment, useIndex).flatMap((use) => {
         const tile = use.closest('[class*="GuildPanel_guildTile"]');
         return tile && visibleGuideNode(tile) ? [tile] : [];
       });
@@ -288,7 +299,9 @@
 
     function shrineGuideStatusCopy(model) {
       if (!model || model.status === "inactive") return { title: t("guideReady"), detail: "" };
+      if (model.status === "no_guild") return { title: t("guideNoGuild"), detail: t("guideNoGuildHint") };
       if (model.status === "no_plans") return { title: t("guideNoPlans"), detail: "" };
+      if (model.status === "above_cap") return { title: t("guideAboveCap"), detail: t("guideAboveCapHint") };
       if (model.status === "loading") return { title: t("guideLoading"), detail: t("guideLoadingHint") };
       if (model.status === "complete") return { title: t("guideComplete"), detail: t("guideCompleteHint") };
       if (model.status === "choose_credit") {
@@ -365,24 +378,40 @@
     }
 
     function applyShrineGuide(model, modal) {
-      clearShrineGuideHighlights();
       updateShrineGuideUi(model);
       if (!state.shrineGuideEnabled || !model || model.status !== "set_quantity") {
         resetShrineGuideAutofill();
         removeShrineGuideQuantityHint();
       }
-      if (!state.shrineGuideEnabled || !model || ["inactive", "no_plans", "complete"].includes(model.status)) return;
+      if (
+        !state.shrineGuideEnabled ||
+        !model ||
+        ["inactive", "no_guild", "no_plans", "above_cap", "complete"].includes(model.status)
+      ) {
+        clearShrineGuideHighlights();
+        return;
+      }
       ensureShrineGuideStyle();
 
+      const desiredNodes = new Map();
+      const stageMark = (node, role, color) => {
+        if (!node || !node.setAttribute) return;
+        desiredNodes.set(node, { role, color: color || "#63e6c8" });
+      };
+      const useIndex = buildUseIndex();
+
+      let foundNativeShrine = false;
       for (const plan of model.targetPlans) {
         const selector = `.mwi-upgrade-plan[data-guild-buff-hrid="${guideAttributeSelectorValue(plan.guildBuffHrid)}"]`;
-        markShrineGuideNode(
+        stageMark(
           state.panel && state.panel.querySelector(selector),
           model.status === "upgrade_shrine" ? "active" : "goal",
           "#9b8cff"
         );
-        for (const card of nativeShrineCards(plan))
-          markShrineGuideNode(card, model.status === "upgrade_shrine" ? "active" : "goal", "#9b8cff");
+        for (const card of nativeShrineCards(plan, useIndex)) {
+          foundNativeShrine = true;
+          stageMark(card, model.status === "upgrade_shrine" ? "active" : "goal", "#9b8cff");
+        }
       }
 
       let foundNativeCredit = false;
@@ -391,15 +420,15 @@
         const role = active ? "active" : "pending";
         const color = guideCreditColor(step.creditItemHrid);
         const selector = `.mwi-material-row[data-item-hrid="${guideAttributeSelectorValue(step.creditItemHrid)}"]`;
-        markShrineGuideNode(state.panel && state.panel.querySelector(selector), role, color);
-        for (const card of nativeCreditCards(step.creditItemHrid)) {
+        stageMark(state.panel && state.panel.querySelector(selector), role, color);
+        for (const card of nativeCreditCards(step.creditItemHrid, useIndex)) {
           foundNativeCredit = true;
-          markShrineGuideNode(card, role, color);
+          stageMark(card, role, color);
         }
       }
 
       if (model.missingCredits.length && !foundNativeCredit && !modal) {
-        markShrineGuideNode(nativeGuildTab([t("nativeGuildShopTab"), "Shop"]), "active", "#63e6c8");
+        stageMark(nativeGuildTab([t("nativeGuildShopTab"), "Shop"]), "active", "#63e6c8");
       }
       if (model.activeCredit) {
         const step = model.activeCredit;
@@ -409,19 +438,34 @@
           state.panel.querySelector(
             `[data-guide-item-hrid="${guideAttributeSelectorValue(step.recommendedItemHrid)}"]`
           );
-        markShrineGuideNode(pluginItem, "active", color);
+        stageMark(pluginItem, "active", color);
         if (step.recommendedItemHrid) {
-          for (const item of nativeRecommendedItems(step.recommendedItemHrid))
-            markShrineGuideNode(item, "active", color);
+          for (const item of nativeRecommendedItems(step.recommendedItemHrid, useIndex))
+            stageMark(item, "active", color);
         }
         if (model.status === "set_quantity" && modal && modal.quantityInput) {
-          markShrineGuideNode(modal.quantityInput, "active", color);
+          stageMark(modal.quantityInput, "active", color);
           prefillShrineGuideQuantityInput(modal, step);
           updateShrineGuideQuantityHint(modal, step, color);
         }
       }
-      if (model.status === "upgrade_shrine" && !model.targetPlans.some((plan) => nativeShrineCards(plan).length)) {
-        markShrineGuideNode(nativeGuildTab([t("nativeGuildShopTab"), "Shop"]), "active", "#9b8cff");
+      if (model.status === "upgrade_shrine" && !foundNativeShrine) {
+        stageMark(nativeGuildTab([t("nativeGuildShopTab"), "Shop"]), "active", "#9b8cff");
+      }
+
+      for (const node of state.shrineGuideObservedNodes) {
+        if (desiredNodes.has(node)) continue;
+        if (node && node.removeAttribute) {
+          node.removeAttribute("data-mwi-shrine-guide");
+          if (node.style) node.style.removeProperty("--mwi-guide-color");
+        }
+        state.shrineGuideObservedNodes.delete(node);
+      }
+      for (const [node, { role, color }] of desiredNodes) {
+        if (node.getAttribute?.("data-mwi-shrine-guide") !== role) node.setAttribute("data-mwi-shrine-guide", role);
+        if (node.style && node.style.getPropertyValue?.("--mwi-guide-color") !== color)
+          node.style.setProperty("--mwi-guide-color", color);
+        state.shrineGuideObservedNodes.add(node);
       }
     }
 
@@ -430,6 +474,7 @@
       const context = state.shrineGuideContext || {};
       const model = shrineGuideApi.deriveShrineGuide({
         enabled: state.shrineGuideEnabled,
+        guildStatus: context.guildStatus ?? state.guildStatus,
         plans: context.plans || [],
         estimate: context.estimate || null,
         creditMaterialPlans: context.creditMaterialPlans || {},
@@ -479,14 +524,26 @@
         if (Observer) {
           state.shrineGuideObserver = new Observer((mutations) => {
             if (document.hidden) return;
-            if (
-              mutations.some((mutation) =>
-                [...Array.from(mutation.addedNodes || []), ...Array.from(mutation.removedNodes || [])].some(
-                  guideMutationMayMatter
-                )
-              )
-            )
-              scheduleShrineGuide();
+            for (const mutation of mutations) {
+              const added = mutation.addedNodes;
+              if (added) {
+                for (let index = 0; index < added.length; index += 1) {
+                  if (guideMutationMayMatter(added[index])) {
+                    scheduleShrineGuide();
+                    return;
+                  }
+                }
+              }
+              const removed = mutation.removedNodes;
+              if (removed) {
+                for (let index = 0; index < removed.length; index += 1) {
+                  if (guideMutationMayMatter(removed[index])) {
+                    scheduleShrineGuide();
+                    return;
+                  }
+                }
+              }
+            }
           });
           state.shrineGuideObserver.observe(document.body, { childList: true, subtree: true });
         }

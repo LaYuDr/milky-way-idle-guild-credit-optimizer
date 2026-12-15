@@ -17,28 +17,38 @@
       guildShrineLevels: null,
       guildShrineDetails: null,
       guildBuildingLevels: null,
+      guildBuildingLevelsComplete: false,
       guildBuildingDetails: null,
       guildPointSummary: null,
       guildWeekStartAt: null,
       guildCurrentWeekPoints: null,
+      guildStatus: "unknown",
+      guildId: "",
+      guildName: "",
       characterItems: null,
       characterItemsRevision: 0,
       guildBuffLevelsRevision: 0,
       guildPointSummaryRevision: 0,
+      guildContextRevision: 0,
       marketOrderBooks: Object.create(null),
       marketOrderBookRevision: 0
     });
   if (!("guildBuildingLevels" in bridge)) bridge.guildBuildingLevels = null;
+  if (bridge.guildBuildingLevelsComplete !== true) bridge.guildBuildingLevelsComplete = false;
   if (!("guildBuildingDetails" in bridge)) bridge.guildBuildingDetails = null;
   if (!("guildPointSummary" in bridge)) bridge.guildPointSummary = null;
   if (!("guildWeekStartAt" in bridge)) bridge.guildWeekStartAt = null;
   if (!("guildCurrentWeekPoints" in bridge)) bridge.guildCurrentWeekPoints = null;
+  if (!["unknown", "none", "member"].includes(bridge.guildStatus)) bridge.guildStatus = "unknown";
+  if (typeof bridge.guildId !== "string") bridge.guildId = "";
+  if (typeof bridge.guildName !== "string") bridge.guildName = "";
   if (!bridge.marketOrderBooks || typeof bridge.marketOrderBooks !== "object")
     bridge.marketOrderBooks = Object.create(null);
   if (!Number.isSafeInteger(bridge.marketOrderBookRevision)) bridge.marketOrderBookRevision = 0;
   if (!Number.isSafeInteger(bridge.characterItemsRevision)) bridge.characterItemsRevision = 0;
   if (!Number.isSafeInteger(bridge.guildBuffLevelsRevision)) bridge.guildBuffLevelsRevision = 0;
   if (!Number.isSafeInteger(bridge.guildPointSummaryRevision)) bridge.guildPointSummaryRevision = 0;
+  if (!Number.isSafeInteger(bridge.guildContextRevision)) bridge.guildContextRevision = 0;
   if (bridge.marketObserverActive !== true) bridge.marketObserverActive = false;
   bridge.trialHistoryContext = bridge.trialHistoryContext || {};
   bridge.pendingTrialSnapshots = bridge.pendingTrialSnapshots || [];
@@ -92,7 +102,9 @@
     }
   }
   publishBridgeDiagnostics();
+  let domReadyDiagnosticsBound = false;
   if (window.document && !window.document.documentElement && typeof window.addEventListener === "function") {
+    domReadyDiagnosticsBound = true;
     window.addEventListener("DOMContentLoaded", publishBridgeDiagnostics, { once: true });
   }
 
@@ -105,6 +117,12 @@
       publishBridgeDiagnostics();
     }, 250);
   }
+
+  const marketOrderBookOrder = new Set(
+    Object.keys(bridge.marketOrderBooks).sort(
+      (left, right) => (bridge.marketOrderBooks[left]?.revision || 0) - (bridge.marketOrderBooks[right]?.revision || 0)
+    )
+  );
 
   function keepMarketData(message, source) {
     if (!marketDataApi || !message || String(message.type || "") !== "market_item_order_books_updated") return;
@@ -120,14 +138,13 @@
       receivedAt,
       source: normalizedSource
     };
-    const bookKeys = Object.keys(bridge.marketOrderBooks);
-    if (bookKeys.length > 500) {
-      bookKeys.sort(
-        (left, right) =>
-          (bridge.marketOrderBooks[left]?.revision || 0) - (bridge.marketOrderBooks[right]?.revision || 0)
-      );
-      for (let index = 0; index < bookKeys.length - 400; index += 1) {
-        delete bridge.marketOrderBooks[bookKeys[index]];
+    marketOrderBookOrder.delete(update.itemHrid);
+    marketOrderBookOrder.add(update.itemHrid);
+    if (marketOrderBookOrder.size > 500) {
+      for (const oldestKey of marketOrderBookOrder) {
+        marketOrderBookOrder.delete(oldestKey);
+        delete bridge.marketOrderBooks[oldestKey];
+        if (marketOrderBookOrder.size <= 400) break;
       }
     }
     diagnostics.lastMarketItemHrid = update.itemHrid;
@@ -184,10 +201,23 @@
       inspected += 1;
       const stateNode = fiber.stateNode;
       if (stateNode && typeof stateNode[methodName] === "function") return stateNode;
-      if (fiber.current) pending.push(fiber.current);
-      if (fiber.child) pending.push(fiber.child);
-      if (fiber.sibling) pending.push(fiber.sibling);
       if (includeAlternates && fiber.alternate) pending.push(fiber.alternate);
+      if (fiber.sibling) pending.push(fiber.sibling);
+      if (fiber.child) pending.push(fiber.child);
+      if (fiber.current) pending.push(fiber.current);
+    }
+    return null;
+  }
+
+  function findControllerFromElement(element, methodName, maxDepth = 64) {
+    if (!element || typeof element !== "object") return null;
+    for (const key of Object.getOwnPropertyNames(element)) {
+      if (!key.startsWith("__reactFiber$") && !key.startsWith("__reactInternalInstance$")) continue;
+      let fiber = element[key];
+      for (let depth = 0; fiber && depth < maxDepth; depth += 1, fiber = fiber.return) {
+        const stateNode = fiber.stateNode;
+        if (stateNode && typeof stateNode[methodName] === "function") return stateNode;
+      }
     }
     return null;
   }
@@ -264,14 +294,17 @@
       try {
         if (Date.now() >= expires || controller.state?.character?.id !== characterId)
           return bridge.cancelPurchasePrefill();
-        if (
-          typeof page.document?.querySelector === "function" &&
-          !page.document.querySelector('[class*="MarketplacePanel_"]')
-        ) {
+        const marketEl =
+          typeof page.document?.querySelector === "function"
+            ? page.document.querySelector('[class*="MarketplacePanel_"]')
+            : null;
+        if (typeof page.document?.querySelector === "function" && !marketEl) {
           if (seenTarget) bridge.cancelPurchasePrefill();
           return;
         }
-        const panel = findGameController("handleQuantityInputChanged", false);
+        const panel =
+          findControllerFromElement(marketEl, "handleQuantityInputChanged") ||
+          findGameController("handleQuantityInputChanged", false);
         if (!panel) {
           if (seenTarget) bridge.cancelPurchasePrefill();
           return;
@@ -324,11 +357,23 @@
     clearTimeout: (timer) => window.clearTimeout(timer)
   });
   bridge.requestProfile = (name, listener, force = false) => profileReader?.request(name, listener, force) === true;
-  bridge.viewedForPlanner = (ownerId) => {
-    const state = findGameController("handleViewProfile")?.state;
+  bridge.viewedForPlanner = (ownerId, providedGame) => {
     const normalize = globalThis.MwiPlannerViewedFragment;
-    if (!ownerId || ownerId !== state?.character?.id || typeof normalize !== "function") return [];
-    const game = { state, character: state.character, host: page.location.hostname.replace(/^www\./, "") };
+    if (!ownerId || typeof normalize !== "function") return [];
+    let game = null;
+    if (
+      providedGame &&
+      typeof providedGame === "object" &&
+      providedGame.state &&
+      providedGame.character?.id === ownerId &&
+      typeof providedGame.host === "string"
+    ) {
+      game = providedGame;
+    } else {
+      const state = findGameController("handleViewProfile")?.state;
+      if (ownerId !== state?.character?.id) return [];
+      game = { state, character: state.character, host: page.location.hostname.replace(/^www\./, "") };
+    }
     return profileReader?.viewedForPlanner(game, normalize) || [];
   };
   bridge.disposeProfileReader = () => profileReader?.dispose();
@@ -421,16 +466,29 @@
       const key = characterItemKey(record);
       if (key) itemMap.set(key, record);
     }
+    const touched = new Map();
     for (const record of incoming) {
       const key = characterItemKey(record);
       const count = characterItemCount(record);
       if (!key || count === null) continue;
+      if (!touched.has(key)) {
+        const existing = itemMap.get(key);
+        touched.set(key, existing === undefined ? null : characterItemCount(existing));
+      }
       if (count === 0) itemMap.delete(key);
       else itemMap.set(key, record);
     }
-    const next = Array.from(itemMap.values());
-    if (characterItemsEqual(bridge.characterItems, next)) return false;
-    bridge.characterItems = next;
+    let changed = false;
+    for (const [key, beforeCount] of touched) {
+      const after = itemMap.get(key);
+      const afterCount = after === undefined ? null : characterItemCount(after);
+      if (beforeCount !== afterCount) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return false;
+    bridge.characterItems = Array.from(itemMap.values());
     return true;
   }
 
@@ -481,6 +539,67 @@
     }
   }
 
+  function publishGuildContextUpdate() {
+    bridge.guildContextRevision = Math.min(Number.MAX_SAFE_INTEGER, bridge.guildContextRevision + 1);
+    scheduleBridgeDiagnostics();
+    if (typeof bridge.onGuildContextUpdated === "function") {
+      try {
+        bridge.onGuildContextUpdated();
+      } catch (_) {
+        // The observer is optional and must never affect the game socket.
+      }
+    }
+  }
+
+  const guildPointSubtrees = new Set();
+  const guildPointNodes = new Set();
+
+  function resetBridgeGuildData() {
+    bridge.guildShrineLevels = null;
+    bridge.guildBuildingLevels = null;
+    bridge.guildBuildingLevelsComplete = false;
+    bridge.guildPointSummary = null;
+    bridge.guildWeekStartAt = null;
+    bridge.guildCurrentWeekPoints = null;
+    guildPointSubtrees.clear();
+    guildPointNodes.clear();
+  }
+
+  function applyBridgeGuildContext(status, guildId = "", guildName = "") {
+    if (status === "none") {
+      const hadGuildData =
+        bridge.guildStatus !== "none" ||
+        bridge.guildId !== "" ||
+        bridge.guildName !== "" ||
+        bridge.guildBuildingLevels !== null ||
+        bridge.guildShrineLevels !== null ||
+        bridge.guildPointSummary !== null ||
+        bridge.guildWeekStartAt !== null ||
+        bridge.guildCurrentWeekPoints !== null;
+      if (!hadGuildData) return false;
+      resetBridgeGuildData();
+      bridge.guildStatus = "none";
+      bridge.guildId = "";
+      bridge.guildName = "";
+      return true;
+    }
+    if (status !== "member" || !guildId) return false;
+    const normalizedId = String(guildId);
+    const switched = bridge.guildStatus === "none" || (Boolean(bridge.guildId) && bridge.guildId !== normalizedId);
+    if (switched) resetBridgeGuildData();
+    const normalizedName =
+      typeof guildName === "string" && guildName ? guildName : switched ? "" : bridge.guildName || "";
+    const changed =
+      switched ||
+      bridge.guildStatus !== "member" ||
+      bridge.guildId !== normalizedId ||
+      normalizedName !== bridge.guildName;
+    bridge.guildStatus = "member";
+    bridge.guildId = normalizedId;
+    bridge.guildName = normalizedName;
+    return changed;
+  }
+
   function weekStartTimestamp(value) {
     const numeric = Number(value);
     if (Number.isSafeInteger(numeric) && numeric > 0) return numeric;
@@ -496,25 +615,93 @@
     "characterItems",
     "endCharacterItems"
   ]);
+  const GUILD_BUILDING_LEVEL_FIELDS = [
+    "guildBuildingMap",
+    "guildBuildingDict",
+    "guildBuildings",
+    "guildBuildingLevelMap",
+    "guildBuildingLevelDict",
+    "guildBuildingLevels"
+  ];
+  const GUILD_SHRINE_LEVEL_FIELDS = [
+    "guildShrineMap",
+    "guildShrineDict",
+    "guildShrines",
+    "guildShrineLevelMap",
+    "guildShrineLevelDict",
+    "guildShrineLevels",
+    ...GUILD_BUILDING_LEVEL_FIELDS
+  ];
+  const GUILD_BUILDING_DETAIL_FIELDS = ["guildBuildingDetailMap", "guildBuildingDetailDict", "guildBuildingDetails"];
+  const GUILD_SHRINE_DETAIL_FIELDS = [
+    "guildShrineDetailMap",
+    "guildShrineDetailDict",
+    "guildShrineDetails",
+    ...GUILD_BUILDING_DETAIL_FIELDS
+  ];
+  const GUILD_DATA_RAW_MARKERS = ["guild", "Guild", "itemDetail", "haracterItems", "currentWeek", "\\u"];
+
+  function sameGuildPointSummary(left, right) {
+    if (left === right) return true;
+    if (!left || !right) return false;
+    return (
+      left.guildId === right.guildId &&
+      left.lifetimePoints === right.lifetimePoints &&
+      left.availablePoints === right.availablePoints &&
+      left.currentWeekPoints === right.currentWeekPoints
+    );
+  }
 
   function keepGuildData(message) {
     if (!message || typeof message !== "object") return;
-    const visited = new Set();
+    let guildContextChanged = false;
+    let guildLeftInFrame = false;
+    if (Object.hasOwn(message, "guild")) {
+      if (message.guild == null) {
+        guildLeftInFrame = true;
+        guildContextChanged = applyBridgeGuildContext("none") || guildContextChanged;
+      } else if (typeof message.guild === "object") {
+        const topGuildId = message.guild.id ?? message.guild.guildID ?? message.guild.guildId;
+        const topGuildName =
+          typeof message.guild.name === "string"
+            ? message.guild.name
+            : typeof message.guild.guildName === "string"
+              ? message.guild.guildName
+              : "";
+        if (topGuildId != null && String(topGuildId)) {
+          guildContextChanged =
+            applyBridgeGuildContext("member", String(topGuildId), topGuildName) || guildContextChanged;
+        }
+      }
+    }
+    const isFullGuildFrame = message.type === "init_character_data" || message.type === "guild_updated";
+    let replacedShrineLevelsInFrame = false;
+    let replacedBuildingLevelsInFrame = false;
+    const visited = new Set([message]);
     const pending = [message];
     let head = 0;
-    let scanned = 0;
     let characterItemsChanged = false;
     let characterItemsSource = "";
     let guildBuffLevelsTouched = false;
-    let guildPointSummaryTouched = false;
+    let guildPointSummaryTouched = guildContextChanged;
     const initialGuildBuffLevels = bridge.guildBuffLevels;
     const initialGuildPointSummary = bridge.guildPointSummary;
     const initialGuildWeekStartAt = bridge.guildWeekStartAt;
-    while (head < pending.length && scanned < 400) {
+    while (head < pending.length) {
       const value = pending[head++];
-      if (!value || typeof value !== "object" || visited.has(value)) continue;
-      visited.add(value);
-      scanned += 1;
+      if (Array.isArray(value)) {
+        if (pending.length < 400) {
+          for (let index = 0; index < value.length; index += 1) {
+            const child = value[index];
+            if (child && typeof child === "object" && !visited.has(child)) {
+              visited.add(child);
+              pending.push(child);
+              if (pending.length >= 400) break;
+            }
+          }
+        }
+        continue;
+      }
       const itemDetails = value.itemDetailMap || value.itemDetailDict;
       const guildBuffDetails = value.guildBuffDetailMap || value.guildBuffDetailDict;
       const guildBuffLevels =
@@ -523,41 +710,6 @@
         value.characterGuildBuffs ||
         value.characterGuildBuffLevelMap ||
         value.characterGuildBuffLevelDict;
-      const guildShrineLevelCandidates = [
-        value.guildShrineMap,
-        value.guildShrineDict,
-        value.guildShrines,
-        value.guildShrineLevelMap,
-        value.guildShrineLevelDict,
-        value.guildShrineLevels,
-        value.guildBuildingMap,
-        value.guildBuildingDict,
-        value.guildBuildings,
-        value.guildBuildingLevelMap,
-        value.guildBuildingLevelDict,
-        value.guildBuildingLevels
-      ];
-      const guildBuildingLevelCandidates = [
-        value.guildBuildingMap,
-        value.guildBuildingDict,
-        value.guildBuildings,
-        value.guildBuildingLevelMap,
-        value.guildBuildingLevelDict,
-        value.guildBuildingLevels
-      ];
-      const guildShrineDetailCandidates = [
-        value.guildShrineDetailMap,
-        value.guildShrineDetailDict,
-        value.guildShrineDetails,
-        value.guildBuildingDetailMap,
-        value.guildBuildingDetailDict,
-        value.guildBuildingDetails
-      ];
-      const guildBuildingDetailCandidates = [
-        value.guildBuildingDetailMap,
-        value.guildBuildingDetailDict,
-        value.guildBuildingDetails
-      ];
       const characterItems = value.characterItems;
       const endCharacterItems = value.endCharacterItems;
       const lifetimeGuildPoints = Number(value.lifetimeGuildPoints);
@@ -570,7 +722,15 @@
         guildPoints >= 0;
       const explicitGuildId =
         value.guildID || value.guildId || ((hasGuildBalance || guildWeekStartAt || value.guildName) && value.id) || "";
-      const guildId = String(explicitGuildId || bridge.guildPointSummary?.guildId || "");
+      if (!guildLeftInFrame && hasGuildBalance && explicitGuildId) {
+        const nextName =
+          typeof value.name === "string" ? value.name : typeof value.guildName === "string" ? value.guildName : "";
+        if (applyBridgeGuildContext("member", String(explicitGuildId), nextName)) {
+          guildContextChanged = true;
+          guildPointSummaryTouched = true;
+        }
+      }
+      const guildId = String(explicitGuildId || bridge.guildPointSummary?.guildId || bridge.guildId || "");
       const guildChanged =
         hasGuildBalance && bridge.guildPointSummary?.guildId && guildId && bridge.guildPointSummary.guildId !== guildId;
       const staleGuildWeek =
@@ -581,22 +741,33 @@
         bridge.guildBuffLevels = guildBuffLevels;
         guildBuffLevelsTouched = true;
       }
-      for (const guildShrineLevels of guildShrineLevelCandidates) {
-        if (guildShrineLevels && typeof guildShrineLevels === "object") {
-          bridge.guildShrineLevels = mergeGuildShrineLevels(bridge.guildShrineLevels, guildShrineLevels);
+      if (!guildLeftInFrame && bridge.guildStatus !== "none") {
+        for (const field of GUILD_SHRINE_LEVEL_FIELDS) {
+          const guildShrineLevels = value[field];
+          if (guildShrineLevels && typeof guildShrineLevels === "object") {
+            const base = isFullGuildFrame && !replacedShrineLevelsInFrame ? null : bridge.guildShrineLevels;
+            bridge.guildShrineLevels = mergeGuildShrineLevels(base, guildShrineLevels);
+            replacedShrineLevelsInFrame = true;
+          }
+        }
+        for (const field of GUILD_BUILDING_LEVEL_FIELDS) {
+          const guildBuildingLevels = value[field];
+          if (guildBuildingLevels && typeof guildBuildingLevels === "object") {
+            const base = isFullGuildFrame && !replacedBuildingLevelsInFrame ? null : bridge.guildBuildingLevels;
+            bridge.guildBuildingLevels = mergeGuildShrineLevels(base, guildBuildingLevels);
+            replacedBuildingLevelsInFrame = true;
+            if (isFullGuildFrame) bridge.guildBuildingLevelsComplete = true;
+          }
         }
       }
-      for (const guildBuildingLevels of guildBuildingLevelCandidates) {
-        if (guildBuildingLevels && typeof guildBuildingLevels === "object") {
-          bridge.guildBuildingLevels = mergeGuildShrineLevels(bridge.guildBuildingLevels, guildBuildingLevels);
-        }
-      }
-      for (const guildShrineDetails of guildShrineDetailCandidates) {
+      for (const field of GUILD_SHRINE_DETAIL_FIELDS) {
+        const guildShrineDetails = value[field];
         if (guildShrineDetails && typeof guildShrineDetails === "object") {
           bridge.guildShrineDetails = mergeGuildShrineLevels(bridge.guildShrineDetails, guildShrineDetails);
         }
       }
-      for (const guildBuildingDetails of guildBuildingDetailCandidates) {
+      for (const field of GUILD_BUILDING_DETAIL_FIELDS) {
+        const guildBuildingDetails = value[field];
         if (guildBuildingDetails && typeof guildBuildingDetails === "object") {
           bridge.guildBuildingDetails = mergeGuildShrineLevels(bridge.guildBuildingDetails, guildBuildingDetails);
         }
@@ -609,56 +780,60 @@
         characterItemsChanged = true;
         characterItemsSource = "incremental";
       }
-      if (guildChanged || (!staleGuildWeek && guildWeekStartAt && guildWeekStartAt !== bridge.guildWeekStartAt)) {
-        bridge.guildCurrentWeekPoints = null;
-        bridge.guildWeekStartAt = guildWeekStartAt;
-        if (bridge.guildPointSummary) {
-          bridge.guildPointSummary = { ...bridge.guildPointSummary };
-          delete bridge.guildPointSummary.currentWeekPoints;
+      if (!guildLeftInFrame && bridge.guildStatus !== "none") {
+        if (guildChanged || (!staleGuildWeek && guildWeekStartAt && guildWeekStartAt !== bridge.guildWeekStartAt)) {
+          bridge.guildCurrentWeekPoints = null;
+          bridge.guildWeekStartAt = guildWeekStartAt;
+          if (bridge.guildPointSummary) {
+            bridge.guildPointSummary = { ...bridge.guildPointSummary };
+            delete bridge.guildPointSummary.currentWeekPoints;
+          }
+          guildPointSummaryTouched = true;
         }
-        guildPointSummaryTouched = true;
-      }
-      if (hasGuildBalance && !staleGuildWeek) {
-        bridge.guildPointSummary = {
-          guildId,
-          lifetimePoints: lifetimeGuildPoints,
-          availablePoints: guildPoints,
-          ...(Number.isSafeInteger(bridge.guildCurrentWeekPoints)
-            ? { currentWeekPoints: bridge.guildCurrentWeekPoints }
-            : {})
-        };
-        guildPointSummaryTouched = true;
-      }
-      // A balance is never a weekly earning, including on dated guild objects.
-      const rawWeekPoints = value.currentWeekGuildPoints ?? value.currentWeekPoints ?? value.weeklyGuildPoints;
-      const currentWeekGuildPoints =
-        typeof rawWeekPoints === "number" || (typeof rawWeekPoints === "string" && rawWeekPoints.trim())
-          ? Number(rawWeekPoints)
-          : NaN;
-      if (!staleGuildWeek && Number.isSafeInteger(currentWeekGuildPoints) && currentWeekGuildPoints >= 0) {
-        bridge.guildCurrentWeekPoints = currentWeekGuildPoints;
-        if (bridge.guildPointSummary)
-          bridge.guildPointSummary = { ...bridge.guildPointSummary, currentWeekPoints: currentWeekGuildPoints };
-        guildPointSummaryTouched = true;
-      }
-      if (Array.isArray(value)) {
-        for (const child of value) {
-          if (child && typeof child === "object" && !visited.has(child)) pending.push(child);
+        if (hasGuildBalance && !staleGuildWeek) {
+          bridge.guildPointSummary = {
+            guildId,
+            lifetimePoints: lifetimeGuildPoints,
+            availablePoints: guildPoints,
+            ...(Number.isSafeInteger(bridge.guildCurrentWeekPoints)
+              ? { currentWeekPoints: bridge.guildCurrentWeekPoints }
+              : {})
+          };
+          guildPointSummaryTouched = true;
         }
-      } else {
-        for (const [key, child] of Object.entries(value)) {
-          if (SKIP_TRAVERSE_KEYS.has(key)) continue;
-          if (child && typeof child === "object" && !visited.has(child)) pending.push(child);
+        // A balance is never a weekly earning, including on dated guild objects.
+        const rawWeekPoints = value.currentWeekGuildPoints ?? value.currentWeekPoints ?? value.weeklyGuildPoints;
+        const currentWeekGuildPoints =
+          typeof rawWeekPoints === "number" || (typeof rawWeekPoints === "string" && rawWeekPoints.trim())
+            ? Number(rawWeekPoints)
+            : NaN;
+        if (!staleGuildWeek && Number.isSafeInteger(currentWeekGuildPoints) && currentWeekGuildPoints >= 0) {
+          bridge.guildCurrentWeekPoints = currentWeekGuildPoints;
+          if (bridge.guildPointSummary)
+            bridge.guildPointSummary = { ...bridge.guildPointSummary, currentWeekPoints: currentWeekGuildPoints };
+          guildPointSummaryTouched = true;
+        }
+      }
+      if (pending.length < 400) {
+        for (const key in value) {
+          if (!Object.hasOwn(value, key) || SKIP_TRAVERSE_KEYS.has(key)) continue;
+          const child = value[key];
+          if (child && typeof child === "object" && !visited.has(child)) {
+            visited.add(child);
+            pending.push(child);
+            if (pending.length >= 400) break;
+          }
         }
       }
     }
     if (characterItemsChanged) publishCharacterItemsUpdate(characterItemsSource);
     if (guildBuffLevelsTouched && recordSignature(bridge.guildBuffLevels) !== recordSignature(initialGuildBuffLevels))
       publishGuildBuffLevelsUpdate();
+    if (guildContextChanged) publishGuildContextUpdate();
     if (
       guildPointSummaryTouched &&
-      recordSignature([bridge.guildPointSummary, bridge.guildWeekStartAt]) !==
-        recordSignature([initialGuildPointSummary, initialGuildWeekStartAt])
+      (bridge.guildWeekStartAt !== initialGuildWeekStartAt ||
+        !sameGuildPointSummary(bridge.guildPointSummary, initialGuildPointSummary))
     )
       publishGuildPointSummaryUpdate();
   }
@@ -678,10 +853,7 @@
       // All fields read by keepGuildData contain one of these markers. This
       // conservative raw-text gate also accepts unknown message types/nesting.
       // Escaped keys take the full path so JSON Unicode escapes cannot hide data.
-      if (
-        ["guild", "Guild", "itemDetail", "haracterItems", "currentWeek", "\\u"].some((key) => rawMessage.includes(key))
-      )
-        keepGuildData(message);
+      if (GUILD_DATA_RAW_MARKERS.some((key) => rawMessage.includes(key))) keepGuildData(message);
       const trialApi = window.MwiGuildTrialHistory;
       if (trialApi) {
         const previousContext = bridge.trialHistoryContext;
@@ -700,8 +872,13 @@
         if (
           typeof bridge.onTrialStatsUpdated === "function" &&
           (snapshots.length || trialApi.trialContextChanged(previousContext, bridge.trialHistoryContext))
-        )
-          bridge.onTrialStatsUpdated();
+        ) {
+          try {
+            bridge.onTrialStatsUpdated();
+          } catch (_) {
+            // The observer is optional and must never affect the game socket.
+          }
+        }
       }
     } catch (_) {
       diagnostics.lastMessageType = "non_json";
@@ -711,12 +888,15 @@
   }
 
   let lastMarketDomSignature = "";
-  let marketDomScanScheduled = false;
+  let marketDomScanTimer = null;
   let marketDomObserver = null;
   let marketDomDirty = true;
-  const guildPointSubtrees = new Set();
-  const guildPointNodes = new Set();
   const MARKET_DOM_SELECTOR = '[class*="MarketplacePanel_"]';
+  const GUILD_POINT_PATTERNS = [
+    /^本周公会点数\s*[:：]\s*([\d,]+)$/,
+    /^(?:Guild Points This Week|This Week(?:'s)? Guild Points)\s*[:：]\s*([\d,]+)$/i
+  ];
+  const GUILD_POINT_HINT_PATTERN = /本周公会点数|Guild\s+Points\s+This\s+Week|This\s+Week(?:'s)?\s+Guild\s+Points/i;
 
   function shortGuildPointText(root) {
     if (!root) return "";
@@ -727,30 +907,32 @@
     const walker = window.document.createTreeWalker(root, 4); // SHOW_TEXT
     let text = "";
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      text = (text + node.nodeValue).replace(/\s+/g, " ");
+      text += node.nodeValue;
       // A matching label is at most 80 characters. Do not concatenate a whole
       // chat/member/icon panel just because one descendant changed its text.
-      if (text.trim().length > 80) return "";
+      if (text.length > 200 && text.replace(/\s+/g, " ").trim().length > 80) return "";
     }
-    return text.trim();
+    const normalized = text.replace(/\s+/g, " ").trim();
+    return normalized.length > 80 ? "" : normalized;
   }
 
   function currentWeekGuildPointsFromDom(root, descendants = true) {
     if (!root) return null;
-    const patterns = [
-      /^本周公会点数\s*[:：]\s*([\d,]+)$/,
-      /^(?:Guild Points This Week|This Week(?:'s)? Guild Points)\s*[:：]\s*([\d,]+)$/i
-    ];
     const textRoot = root === window.document ? root.body || root.documentElement : root;
     const rootText = descendants ? String(textRoot?.textContent || "") : shortGuildPointText(textRoot);
     // Switching native guild tabs can insert thousands of icon/member nodes.
     // Without a possible label, no descendant can match: avoid enumerating them.
-    if (!/本周公会点数|Guild\s+Points\s+This\s+Week|This\s+Week(?:'s)?\s+Guild\s+Points/i.test(rootText)) return null;
+    if (!GUILD_POINT_HINT_PATTERN.test(rootText)) return null;
     const elements = descendants && root.querySelectorAll ? root.querySelectorAll("div, span, p") : [];
     for (const element of [root, ...elements]) {
-      const text = (element === root ? rootText : shortGuildPointText(element)).replace(/\s+/g, " ").trim();
+      const text =
+        element === root
+          ? descendants
+            ? rootText.replace(/\s+/g, " ").trim()
+            : rootText
+          : shortGuildPointText(element);
       if (!text || text.length > 80) continue;
-      for (const pattern of patterns) {
+      for (const pattern of GUILD_POINT_PATTERNS) {
         const match = text.match(pattern);
         if (!match) continue;
         const points = Number(match[1].replaceAll(",", ""));
@@ -761,7 +943,7 @@
   }
 
   function scanMarketDom() {
-    marketDomScanScheduled = false;
+    marketDomScanTimer = null;
     let changed = false;
     if (marketDomDirty && marketDomApi && typeof marketDomApi.readMarketDomSnapshot === "function") {
       const snapshot = marketDomApi.readMarketDomSnapshot(window.document);
@@ -779,24 +961,30 @@
     let currentWeekPoints = null;
     // Initial discovery scans once. Later mutations inspect only inserted
     // subtrees and changed text/ancestors, never every div on an unrelated click.
-    for (const root of guildPointSubtrees) {
-      if (root.isConnected === false) continue;
-      let parent = root.parentNode;
-      while (parent && !guildPointSubtrees.has(parent)) parent = parent.parentNode;
-      if (parent) continue;
-      currentWeekPoints = currentWeekGuildPointsFromDom(root);
-      if (currentWeekPoints !== null) break;
-    }
-    if (currentWeekPoints === null) {
-      for (const node of guildPointNodes) {
-        if (node.isConnected === false) continue;
-        currentWeekPoints = currentWeekGuildPointsFromDom(node, false);
+    if (bridge.guildStatus !== "none") {
+      for (const root of guildPointSubtrees) {
+        if (root.isConnected === false) continue;
+        let parent = root.parentNode;
+        while (parent && !guildPointSubtrees.has(parent)) parent = parent.parentNode;
+        if (parent) continue;
+        currentWeekPoints = currentWeekGuildPointsFromDom(root);
         if (currentWeekPoints !== null) break;
+      }
+      if (currentWeekPoints === null) {
+        for (const node of guildPointNodes) {
+          if (node.isConnected === false) continue;
+          currentWeekPoints = currentWeekGuildPointsFromDom(node, false);
+          if (currentWeekPoints !== null) break;
+        }
       }
     }
     guildPointSubtrees.clear();
     guildPointNodes.clear();
-    if (currentWeekPoints !== null && currentWeekPoints !== bridge.guildCurrentWeekPoints) {
+    if (
+      bridge.guildStatus !== "none" &&
+      currentWeekPoints !== null &&
+      currentWeekPoints !== bridge.guildCurrentWeekPoints
+    ) {
       bridge.guildCurrentWeekPoints = currentWeekPoints;
       if (bridge.guildPointSummary) bridge.guildPointSummary = { ...bridge.guildPointSummary, currentWeekPoints };
       diagnostics.domSnapshotCount = Math.min(Number.MAX_SAFE_INTEGER, diagnostics.domSnapshotCount + 1);
@@ -807,10 +995,9 @@
   }
 
   function scheduleMarketDomScan() {
-    if (marketDomScanScheduled) return;
-    marketDomScanScheduled = true;
+    if (marketDomScanTimer !== null) return;
     const schedule = typeof window.setTimeout === "function" ? window.setTimeout.bind(window) : setTimeout;
-    schedule(scanMarketDom, 40);
+    marketDomScanTimer = schedule(scanMarketDom, 40);
   }
 
   function isPluginOwnedNode(node) {
@@ -822,19 +1009,23 @@
   }
 
   function collectDomChanges(records) {
+    const trackGuildPoints = bridge.guildStatus !== "none";
     for (const record of records) {
       let element = record.target.nodeType === 1 ? record.target : record.target.parentElement;
       if (isPluginOwnedNode(element)) continue;
-      if (element?.closest?.(MARKET_DOM_SELECTOR)) marketDomDirty = true;
-      // Include parents for labels and values split across adjacent spans.
-      for (let depth = 0; element && depth < 3; depth += 1, element = element.parentElement) {
-        if (element === window.document.body || element === window.document.documentElement) break;
-        guildPointNodes.add(element);
+      if (!marketDomDirty && element?.closest?.(MARKET_DOM_SELECTOR)) marketDomDirty = true;
+      if (trackGuildPoints) {
+        // Include parents for labels and values split across adjacent spans.
+        for (let depth = 0; element && depth < 3; depth += 1, element = element.parentElement) {
+          if (element === window.document.body || element === window.document.documentElement) break;
+          guildPointNodes.add(element);
+        }
       }
       for (const node of record.addedNodes || []) {
         if (node.nodeType !== 1 || isPluginOwnedNode(node)) continue;
-        guildPointSubtrees.add(node);
-        if (node.matches?.(MARKET_DOM_SELECTOR) || node.querySelector?.(MARKET_DOM_SELECTOR)) marketDomDirty = true;
+        if (trackGuildPoints) guildPointSubtrees.add(node);
+        if (!marketDomDirty && (node.matches?.(MARKET_DOM_SELECTOR) || node.querySelector?.(MARKET_DOM_SELECTOR)))
+          marketDomDirty = true;
       }
     }
     if (marketDomDirty || guildPointNodes.size || guildPointSubtrees.size) scheduleMarketDomScan();
@@ -855,7 +1046,9 @@
     return true;
   }
 
+  let domReadyObserverBound = false;
   if (!installMarketDomObserver() && typeof window.addEventListener === "function") {
+    domReadyObserverBound = true;
     window.addEventListener("DOMContentLoaded", installMarketDomObserver, { once: true });
   }
 
@@ -932,23 +1125,25 @@
   }
 
   let pageSocketTapInstalled = false;
-  if (typeof window.addEventListener === "function") {
-    window.addEventListener(SOCKET_MESSAGE_EVENT, (event) => {
+  let socketMessageHandler = null;
+  let socketReadyHandler = null;
+  if (!loaderBridge && typeof window.addEventListener === "function") {
+    socketMessageHandler = (event) => {
       keepSocketMessage(event && event.detail);
-    });
-    window.addEventListener(
-      SOCKET_READY_EVENT,
-      (event) => {
+    };
+    window.addEventListener(SOCKET_MESSAGE_EVENT, socketMessageHandler);
+  }
+  if (typeof GM_addElement === "function" && !loaderBridge) {
+    if (typeof window.addEventListener === "function") {
+      socketReadyHandler = (event) => {
         pageSocketTapInstalled = Boolean(event && event.detail === "1");
         diagnostics.injectionReady = pageSocketTapInstalled;
         diagnostics.installMode = pageSocketTapInstalled ? "gm_add_element_main_world" : "gm_add_element_rejected";
         diagnostics.observerActive = pageSocketTapInstalled;
         publishBridgeDiagnostics();
-      },
-      { once: true }
-    );
-  }
-  if (typeof GM_addElement === "function" && !loaderBridge) {
+      };
+      window.addEventListener(SOCKET_READY_EVENT, socketReadyHandler, { once: true });
+    }
     diagnostics.injectionAttempted = true;
     diagnostics.installMode = "gm_add_element_pending";
     publishBridgeDiagnostics();
@@ -963,6 +1158,49 @@
       // Fall back to unsafeWindow for userscript managers without GM_addElement.
     }
   }
+
+  bridge.dispose = function () {
+    if (diagnosticsTimer !== null) {
+      if (typeof window.clearTimeout === "function") window.clearTimeout(diagnosticsTimer);
+      diagnosticsTimer = null;
+    }
+    if (marketDomScanTimer !== null) {
+      const clear = typeof window.clearTimeout === "function" ? window.clearTimeout.bind(window) : clearTimeout;
+      clear(marketDomScanTimer);
+      marketDomScanTimer = null;
+    }
+    if (marketDomObserver) {
+      marketDomObserver.disconnect();
+      marketDomObserver = null;
+      bridge.marketDomObserverActive = false;
+      diagnostics.domObserverActive = false;
+    }
+    if (typeof window.removeEventListener === "function") {
+      if (domReadyDiagnosticsBound) {
+        window.removeEventListener("DOMContentLoaded", publishBridgeDiagnostics);
+        domReadyDiagnosticsBound = false;
+      }
+      if (domReadyObserverBound) {
+        window.removeEventListener("DOMContentLoaded", installMarketDomObserver);
+        domReadyObserverBound = false;
+      }
+      if (socketMessageHandler) {
+        window.removeEventListener(SOCKET_MESSAGE_EVENT, socketMessageHandler);
+        socketMessageHandler = null;
+      }
+      if (socketReadyHandler) {
+        window.removeEventListener(SOCKET_READY_EVENT, socketReadyHandler);
+        socketReadyHandler = null;
+      }
+    }
+    guildPointSubtrees.clear();
+    guildPointNodes.clear();
+    bridge.cancelPurchasePrefill();
+    bridge.cancelGuildCreditNavigation();
+    bridge.disposeProfileTooltips();
+    bridge.disposeProfileReader();
+  };
+
   if (pageSocketTapInstalled) {
     bridge.marketObserverActive = true;
     diagnostics.observerActive = true;
@@ -1002,7 +1240,23 @@
     return instrumentSocket(new NativeWebSocket(...args));
   }
   ObservedWebSocket.prototype = NativeWebSocket.prototype;
-  Object.setPrototypeOf(ObservedWebSocket, NativeWebSocket);
+  try {
+    Object.setPrototypeOf(ObservedWebSocket, NativeWebSocket);
+  } catch (_) {
+    // Static WebSocket constants are copied below when inheritance is blocked.
+  }
+  for (const constant of ["CONNECTING", "OPEN", "CLOSING", "CLOSED"]) {
+    if (constant in ObservedWebSocket) continue;
+    try {
+      Object.defineProperty(ObservedWebSocket, constant, {
+        configurable: true,
+        enumerable: true,
+        value: NativeWebSocket[constant]
+      });
+    } catch (_) {
+      // Missing constants do not affect socket construction or observation.
+    }
+  }
   ObservedWebSocket.__mwiGuildCreditBridge = true;
   page.WebSocket = ObservedWebSocket;
   bridge.runtimeSocketObserverActive = true;

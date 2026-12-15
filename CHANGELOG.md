@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.90] - 2026-12-16
+
+### Changed
+
+- 全面优化核心算法、市场缓存、试炼历史与全站 DOM/Observer 热路径，修复存储编解码键名、设置重置按钮与点数状态同步问题，并同步统一后的跨插件读取器与侧边栏入口。
+
 ## [1.2.89] - 2026-12-12
 
 ### Changed

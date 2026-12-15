@@ -8,10 +8,11 @@
   const responseEvent = "mwi:guild-upgrade-planning:response:v1";
   const allowed = /^\/guild_buffs\/(tempo|scholar)_(skilling|life)$/;
   const clone = (value) => JSON.parse(JSON.stringify(value));
-  function create({ core, capture, owner, hostname, now = Date.now, version = "" }) {
+  function create({ core, capture, owner, guildId = () => "", hostname, now = Date.now, version = "" }) {
     let sequence = 0;
     const snapshots = new Map();
     const checkOwner = (id) => Number.isSafeInteger(id) && id > 0 && owner() === id;
+    const currentGuildId = () => String(guildId() || "");
     async function take(characterId) {
       const source = await capture();
       if (!checkOwner(characterId)) throw Error("character_mismatch");
@@ -21,6 +22,7 @@
         ...source,
         id,
         characterId,
+        guildId: currentGuildId(),
         host: hostname,
         schemaVersion: 1,
         providerVersion: version,
@@ -32,7 +34,12 @@
     }
     function quote({ snapshotId, characterId, plans, inventory = {} }) {
       const snapshot = snapshots.get(snapshotId);
-      if (!snapshot || !checkOwner(characterId) || snapshot.characterId !== characterId)
+      if (
+        !snapshot ||
+        !checkOwner(characterId) ||
+        snapshot.characterId !== characterId ||
+        snapshot.guildId !== currentGuildId()
+      )
         throw Error("snapshot_unavailable");
       if (
         !Array.isArray(plans) ||

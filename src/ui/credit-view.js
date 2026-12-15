@@ -69,14 +69,21 @@
       return `<section class="mwi-token-value-section" data-token-values-context="${context}" data-collapsed="${String(collapsed)}">${heading}<div class="mwi-token-value-body mwi-token-value-list"${collapsed ? " hidden" : ""}>${rows}</div></section>`;
     }
 
-    function guildTokenValues(groups = creditConversionGroups()) {
+    const tokenRuleByCredit = new Map(GUILD_TOKEN_CREDIT_CONVERSIONS.map((rule) => [rule.creditItemHrid, rule]));
+
+    function buildBooksForConversions(conversions) {
+      const books = Object.create(null);
+      for (const conversion of conversions) {
+        if (!(conversion.itemHrid in books)) books[conversion.itemHrid] = snapshotOrderBook(conversion.itemHrid);
+      }
+      return books;
+    }
+
+    function guildTokenValues(groups = creditConversionGroups(), booksByCredit = null) {
       const ranked = groups.map((group) => {
-        const rule = GUILD_TOKEN_CREDIT_CONVERSIONS.find(
-          (candidate) => candidate.creditItemHrid === group.creditItemHrid
-        );
-        const books = Object.fromEntries(
-          group.conversions.map((conversion) => [conversion.itemHrid, snapshotOrderBook(conversion.itemHrid)])
-        );
+        const rule = tokenRuleByCredit.get(group.creditItemHrid);
+        const books =
+          (booksByCredit && booksByCredit.get(group.creditItemHrid)) || buildBooksForConversions(group.conversions);
         return [group.creditItemHrid, core.rankConversions(group.conversions, books, rule.creditCount)];
       });
       return core.rankGuildTokenCreditValues(GUILD_TOKEN_CREDIT_CONVERSIONS, Object.fromEntries(ranked));
@@ -151,17 +158,17 @@
         const unfilteredConversionCounts = new Map(
           unfilteredCreditGroups.map((group) => [group.creditItemHrid, group.conversions.length])
         );
+        const booksByCredit = new Map();
         const rankedGroups = creditGroups.map((group) => {
-          const books = Object.fromEntries(
-            group.conversions.map((conversion) => [conversion.itemHrid, snapshotOrderBook(conversion.itemHrid)])
-          );
+          const books = buildBooksForConversions(group.conversions);
+          booksByCredit.set(group.creditItemHrid, books);
           return {
             ...group,
             priceLimited: group.conversions.length < (unfilteredConversionCounts.get(group.creditItemHrid) || 0),
             ranked: core.rankConversions(group.conversions, books, target)
           };
         });
-        const tokenValues = guildTokenValues(creditGroups);
+        const tokenValues = guildTokenValues(creditGroups, booksByCredit);
         status.textContent = "";
         status.hidden = true;
         updateRenderedMarkup(

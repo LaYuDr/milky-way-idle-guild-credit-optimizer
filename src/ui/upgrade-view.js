@@ -8,6 +8,17 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function (effectApi, pickerApi) {
   "use strict";
 
+  const shrineKeyRegexCache = new Map();
+
+  function getShrineKeyRegex(shrineKey) {
+    let regex = shrineKeyRegexCache.get(shrineKey);
+    if (!regex) {
+      regex = new RegExp(`(^|[/_-])${shrineKey}([/_-]|$)`);
+      shrineKeyRegexCache.set(shrineKey, regex);
+    }
+    return regex;
+  }
+
   function createUpgradeView(dependencies) {
     const {
       core,
@@ -49,6 +60,11 @@
 
     const effects = effectApi.createFormatter({ core, t, ui });
     const pickers = new WeakMap();
+    const creditColorByHrid = new Map(CREDIT_TYPES);
+    const creditOrderByHrid = new Map(CREDIT_TYPES.map(([hrid], index) => [hrid, index]));
+    const tokenCreditTargets = Object.fromEntries(
+      GUILD_TOKEN_CREDIT_CONVERSIONS.map((rule) => [rule.creditItemHrid, rule.creditCount])
+    );
 
     function guildBuffEntries() {
       hydrateBridgeData();
@@ -100,8 +116,8 @@
     function materialOrder(left, right) {
       if (left.itemHrid === "/items/guild_token") return -1;
       if (right.itemHrid === "/items/guild_token") return 1;
-      const leftCredit = CREDIT_TYPES.findIndex(([hrid]) => hrid === left.itemHrid);
-      const rightCredit = CREDIT_TYPES.findIndex(([hrid]) => hrid === right.itemHrid);
+      const leftCredit = creditOrderByHrid.has(left.itemHrid) ? creditOrderByHrid.get(left.itemHrid) : -1;
+      const rightCredit = creditOrderByHrid.has(right.itemHrid) ? creditOrderByHrid.get(right.itemHrid) : -1;
       if (leftCredit >= 0 && rightCredit >= 0) return leftCredit - rightCredit;
       if (leftCredit >= 0) return -1;
       if (rightCredit >= 0) return 1;
@@ -122,15 +138,20 @@
       return counts;
     }
 
-    function bestCreditConversions(targetCreditsByHrid) {
+    function bestCreditConversions(targetCreditsByHrid, booksByCredit = null) {
       return Object.fromEntries(
         CREDIT_TYPES.map(([creditItemHrid]) => {
           const targetCredits = targetCreditsByHrid ? Number(targetCreditsByHrid[creditItemHrid]) : 1;
           if (!Number.isSafeInteger(targetCredits) || targetCredits <= 0) return [creditItemHrid, null];
           const conversions = allConversions(creditItemHrid);
-          const books = Object.fromEntries(
-            conversions.map((conversion) => [conversion.itemHrid, snapshotOrderBook(conversion.itemHrid)])
-          );
+          let books = booksByCredit && booksByCredit.get(creditItemHrid);
+          if (!books) {
+            books = Object.create(null);
+            for (const conversion of conversions) {
+              if (!(conversion.itemHrid in books)) books[conversion.itemHrid] = snapshotOrderBook(conversion.itemHrid);
+            }
+            if (booksByCredit) booksByCredit.set(creditItemHrid, books);
+          }
           return [
             creditItemHrid,
             core.rankConversions(conversions, books, targetCredits).find((row) => row.status === "ok") || null
@@ -139,23 +160,20 @@
       );
     }
 
-    function bestCreditUnitCosts() {
-      const tokenCreditTargets = Object.fromEntries(
-        GUILD_TOKEN_CREDIT_CONVERSIONS.map((rule) => [rule.creditItemHrid, rule.creditCount])
-      );
+    function bestCreditUnitCosts(booksByCredit = null) {
       return Object.fromEntries(
-        Object.entries(bestCreditConversions(tokenCreditTargets)).map(([creditItemHrid, best]) => [
+        Object.entries(bestCreditConversions(tokenCreditTargets, booksByCredit)).map(([creditItemHrid, best]) => [
           creditItemHrid,
           best ? best.costPerCredit : null
         ])
       );
     }
 
-    function bestCreditMaterialPlans(estimate) {
+    function bestCreditMaterialPlans(estimate, booksByCredit = null) {
       const missingCredits = Object.fromEntries(
         ((estimate && estimate.rows) || []).map((row) => [row.itemHrid, row.remainingMissing ?? row.missing])
       );
-      return bestCreditConversions(missingCredits);
+      return bestCreditConversions(missingCredits, booksByCredit);
     }
 
     function currentGuildBuffLevel(entry) {
@@ -218,13 +236,14 @@
       const candidates = [...shrineIdentityValues(record, fallbackHrid), ...shrineIdentityValues(detail, "")].filter(
         (value) => typeof value === "string"
       );
+      const pattern = getShrineKeyRegex(shrineKey);
       return candidates.some((value) => {
         const normalized = value.toLowerCase();
         // Older and newer game payloads use both `tempo_shrine` and simply
         // `tempo` as guild-building IDs. This value is only inspected inside
         // the captured guild-shrine/building maps, so an exact HRID segment is
         // sufficient and avoids silently omitting valid shrine levels.
-        return normalized === shrineHrid || new RegExp(`(^|[/_-])${shrineKey}([/_-]|$)`).test(normalized);
+        return normalized === shrineHrid || pattern.test(normalized);
       });
     }
 
@@ -247,12 +266,25 @@
       return source ? 0 : null;
     }
 
-    function guildShrineTargetLevels(entries) {
+    function buildShrineLevelsMap(entries) {
+      const byShrine = new Map();
+      for (const entry of entries) {
+        const shrineHrid = entry && entry.detail && entry.detail.shrineHrid;
+        if (!shrineHrid || byShrine.has(shrineHrid)) continue;
+        byShrine.set(shrineHrid, guildShrineLevelByHrid(shrineHrid));
+      }
+      return byShrine;
+    }
+
+    function guildShrineTargetLevels(entries, shrineLevelsByHrid = null) {
       const targets = Object.create(null);
       for (const entry of entries) {
         const shrineHrid = entry && entry.detail && entry.detail.shrineHrid;
         if (!shrineHrid || Object.hasOwn(targets, shrineHrid)) continue;
-        const level = guildShrineLevelByHrid(shrineHrid);
+        const level =
+          shrineLevelsByHrid && shrineLevelsByHrid.has(shrineHrid)
+            ? shrineLevelsByHrid.get(shrineHrid)
+            : guildShrineLevelByHrid(shrineHrid);
         if (level !== null) targets[shrineHrid] = Math.min(level, entry.maxLevel);
       }
       return targets;
@@ -359,8 +391,9 @@
         .join("");
     }
 
-    function updateGuildShrineTargetActions(panel, entries) {
-      const targets = guildShrineTargetLevels(entries);
+    function updateGuildShrineTargetActions(panel, entries, shrineLevelsByHrid = null) {
+      const levelsMap = shrineLevelsByHrid || buildShrineLevelsMap(entries);
+      const targets = guildShrineTargetLevels(entries, levelsMap);
       const summaries = [];
       const excludedDomainNotices = [];
       for (const domain of ["life", "combat"]) {
@@ -373,7 +406,7 @@
           domain,
           excludedGuildBuffHrids: state.guildShrineAutofillExcludedBuffHrids
         });
-        const eligibleTargets = guildShrineTargetLevels(eligibleEntries);
+        const eligibleTargets = guildShrineTargetLevels(eligibleEntries, levelsMap);
         const ready =
           eligibleEntries.length > 0 &&
           eligibleEntries.every((entry) => Object.hasOwn(eligibleTargets, entry.detail.shrineHrid));
@@ -416,9 +449,12 @@
       }
       const status = panel.querySelector('[data-role="guild-shrine-target-status"]');
       if (status) {
-        const levelStatus = state.guildShrineLevels
-          ? t("shrineLevelsRead", { summaries: summaries.join(" · ") })
-          : t("shrineLevelsReading");
+        const levelStatus =
+          state.guildStatus === "none"
+            ? t("shrineLevelsNoGuild")
+            : state.guildShrineLevels
+              ? t("shrineLevelsRead", { summaries: summaries.join(" · ") })
+              : t("shrineLevelsReading");
         status.textContent = [levelStatus, ...excludedDomainNotices].join(" ");
       }
     }
@@ -443,7 +479,7 @@
       return `<dl class="mwi-shrine-effect-comparison">${preview.effects.map((effect) => `<div><dt>${escapeHtml(effects.name(effect))}</dt><dd><span>${escapeHtml(effects.value(effect, effect.start))}</span><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 8h11M9 4l4 4-4 4"/></svg><strong>${escapeHtml(effects.value(effect, effect.target))}</strong><small>${escapeHtml(t("shrineGain", { value: effects.value(effect, effect.gain) }))}</small></dd></div>`).join("")}</dl>`;
     }
 
-    function renderGuildUpgradePlans(panel, entries) {
+    function renderGuildUpgradePlans(panel, entries, shrineLevelsByHrid = null) {
       const list = panel.querySelector('[data-role="upgrade-plan-list"]');
       let picker = pickers.get(list);
       if (!picker) {
@@ -452,6 +488,8 @@
       }
       const pickerSnapshot = picker.capture();
       const plannedHrids = new Set(state.upgradePlans.map((plan) => plan.guildBuffHrid));
+      const entriesByHrid = new Map(entries.map((entry) => [entry.hrid, entry]));
+      const levelsMap = shrineLevelsByHrid || buildShrineLevelsMap(entries);
       const openPlans = new Set(state.upgradePlans.filter((plan) => plan.stepsExpanded).map((plan) => plan.id));
       for (const node of list.querySelectorAll("details[data-shrine-steps]")) {
         const id = node.closest("[data-plan-id]").dataset.planId;
@@ -465,7 +503,7 @@
       const sprite = guildBuildingSpriteBaseHref?.() || "";
       const plansMarkup = state.upgradePlans
         .map((plan) => {
-          const entry = entries.find((candidate) => candidate.hrid === plan.guildBuffHrid);
+          const entry = entriesByHrid.get(plan.guildBuffHrid);
           if (!entry) return "";
           const buffOptions = [false, true]
             .map(
@@ -480,7 +518,7 @@
             )
             .join("");
           const shrineHrid = entry.detail.shrineHrid || "";
-          const cap = guildShrineLevelByHrid(shrineHrid);
+          const cap = levelsMap.has(shrineHrid) ? levelsMap.get(shrineHrid) : guildShrineLevelByHrid(shrineHrid);
           const preview = core.guildBuffUpgradePreview(entry.detail, plan.startLevel, plan.targetLevel);
           const knownLevel = state.guildBuffLevels != null;
           const current = knownLevel ? formatNumber(currentGuildBuffLevel(entry)) : t("notRead");
@@ -513,7 +551,7 @@
       picker.sync(
         (select, option) => {
           if (select.dataset.role !== "plan-buff") return {};
-          const candidate = entries.find((item) => item.hrid === option.value);
+          const candidate = entriesByHrid.get(option.value);
           if (!candidate) return {};
           const start = option.selected
             ? Number(select.closest("[data-plan-id]").querySelector('[data-role="plan-start"]').value)
@@ -558,7 +596,7 @@
       }
       const count = panel.querySelector('[data-role="upgrade-plan-count"]');
       if (count) count.textContent = t("selectedUpgradePlanCount", { count: formatNumber(state.upgradePlans.length) });
-      updateGuildShrineTargetActions(panel, entries);
+      updateGuildShrineTargetActions(panel, entries, levelsMap);
     }
 
     function guildTokenCreditSelectionState() {
@@ -732,13 +770,13 @@
           const inventoryText = row
             ? `${escapeHtml(t("inventory", { count: formatNumber(row.owned) }))} · ${item.itemHrid === "/items/guild_token" && row.missing > 0 ? `<span class="mwi-material-shortfall">${escapeHtml(t("missingCount", { count: formatNumber(row.missing) }))}</span>` : escapeHtml(t("missingCount", { count: formatNumber(row.missing) }))}`
             : escapeHtml(t("inventoryNotRead"));
-          const credit = CREDIT_TYPES.find(([creditItemHrid]) => creditItemHrid === item.itemHrid);
-          const isGuildCredit = Boolean(credit);
+          const creditColor = creditColorByHrid.get(item.itemHrid);
+          const isGuildCredit = creditColor !== undefined;
           const useGuildTokens = isGuildCredit && state.guildTokenCreditHrids.has(item.itemHrid);
           const plan = creditMaterialPlans && creditMaterialPlans[item.itemHrid];
           const tokenExchange = row && row.guildTokenExchange;
           const autoTokenExchange = row && row.autoGuildTokenExchange;
-          const accent = credit ? credit[1] : item.itemHrid === "/items/guild_token" ? "#e65d68" : "#7778b4";
+          const accent = creditColor || (item.itemHrid === "/items/guild_token" ? "#e65d68" : "#7778b4");
           const exchangeMode = useGuildTokens ? t("guildTokenCreditMode") : t("optimalItemCreditMode");
           const exchangeModeMarkup = isGuildCredit
             ? `<button class="mwi-material-exchange-mode" data-role="toggle-credit-token-mode" data-credit-hrid="${escapeHtml(item.itemHrid)}" data-active="${String(useGuildTokens)}" type="button" aria-pressed="${String(useGuildTokens)}">${escapeHtml(exchangeMode)}</button>`
@@ -781,19 +819,22 @@
       return `<div class="mwi-plan-summary">${planSummary}</div>${renderUpgradeCostSummary(estimate, hasInventory)}<div class="mwi-material-list">${materials}</div>`;
     }
 
-    function shrineGuidePlans(entries) {
+    function shrineGuidePlans(entries, shrineLevelsByHrid = null) {
       const byHrid = new Map(entries.map((entry) => [entry.hrid, entry]));
+      const levelsMap = shrineLevelsByHrid || buildShrineLevelsMap(entries);
       return state.upgradePlans.flatMap((plan) => {
         const entry = byHrid.get(plan.guildBuffHrid);
         if (!entry || !entry.detail || !entry.detail.shrineHrid) return [];
+        const shrineHrid = entry.detail.shrineHrid;
         return [
           {
             guildBuffHrid: entry.hrid,
-            shrineHrid: entry.detail.shrineHrid,
+            shrineHrid,
             domain: isCombatGuildBuff(entry) ? "combat" : "life",
             label: guildBuffLabel(entry.detail, entry.hrid),
             currentLevel: currentGuildBuffLevel(entry),
-            targetLevel: plan.targetLevel
+            targetLevel: plan.targetLevel,
+            cap: levelsMap.has(shrineHrid) ? levelsMap.get(shrineHrid) : guildShrineLevelByHrid(shrineHrid)
           }
         ];
       });
@@ -820,8 +861,9 @@
         updateRenderedMarkup(results, "");
         return;
       }
+      const shrineLevelsByHrid = buildShrineLevelsMap(entries);
       ensureGuildUpgradePlans(entries);
-      renderGuildUpgradePlans(panel, entries);
+      renderGuildUpgradePlans(panel, entries, shrineLevelsByHrid);
       if (!state.upgradePlans.length) {
         const hasAvailableUpgrade = entries.some((entry) => currentGuildBuffLevel(entry) < entry.maxLevel);
         const emptyStatus =
@@ -834,14 +876,19 @@
         return;
       }
 
+      const entriesByHrid = new Map(entries.map((entry) => [entry.hrid, entry]));
       const result = core.aggregateGuildBuffPlans(
         state.upgradePlans.map((plan) => {
-          const entry = entries.find((candidate) => candidate.hrid === plan.guildBuffHrid);
+          const entry = entriesByHrid.get(plan.guildBuffHrid);
           return { ...plan, levelCosts: entry && entry.detail.levelCosts };
         })
       );
       if (result.status !== "ok") {
-        setShrineGuideContext({ plans: shrineGuidePlans(entries), estimate: null, creditMaterialPlans: {} });
+        setShrineGuideContext({
+          plans: shrineGuidePlans(entries, shrineLevelsByHrid),
+          estimate: null,
+          creditMaterialPlans: {}
+        });
         const failed = result.result || {};
         status.textContent =
           failed.status === "missing_cost"
@@ -857,14 +904,15 @@
       let snapshotFailed = false;
       const requiredCreditHrids = result.totals
         .map((item) => item.itemHrid)
-        .filter((itemHrid) => CREDIT_TYPES.some(([creditItemHrid]) => creditItemHrid === itemHrid));
+        .filter((itemHrid) => creditColorByHrid.has(itemHrid));
       const needsMarketSnapshot = requiredCreditHrids.some((itemHrid) => !state.guildTokenCreditHrids.has(itemHrid));
       let creditUnitCosts = {};
+      const booksByCredit = new Map();
       try {
         if (needsMarketSnapshot) {
           await loadSnapshot(false);
           if (refreshId !== state.upgradeRefreshId) return;
-          creditUnitCosts = bestCreditUnitCosts();
+          creditUnitCosts = bestCreditUnitCosts(booksByCredit);
         }
       } catch (_) {
         snapshotFailed = true;
@@ -877,11 +925,12 @@
         autoGuildTokenBudget: state.autoGuildTokenBudget
       });
       updateGuildTokenBudgetControl(panel, estimate, hasInventory);
-      if (!snapshotFailed && needsMarketSnapshot) creditMaterialPlans = bestCreditMaterialPlans(estimate);
+      if (!snapshotFailed && needsMarketSnapshot)
+        creditMaterialPlans = bestCreditMaterialPlans(estimate, booksByCredit);
       let guideEstimate = estimate;
       let guideCreditMaterialPlans = creditMaterialPlans;
       const activeGuidePlanInputs = state.upgradePlans.flatMap((plan) => {
-        const entry = entries.find((candidate) => candidate.hrid === plan.guildBuffHrid);
+        const entry = entriesByHrid.get(plan.guildBuffHrid);
         if (!entry) return [];
         const currentLevel = currentGuildBuffLevel(entry);
         if (currentLevel >= plan.targetLevel) return [];
@@ -903,14 +952,15 @@
             autoGuildTokenBudget: state.autoGuildTokenBudget
           });
           guideCreditMaterialPlans =
-            !snapshotFailed && needsMarketSnapshot ? bestCreditMaterialPlans(guideEstimate) : null;
+            !snapshotFailed && needsMarketSnapshot ? bestCreditMaterialPlans(guideEstimate, booksByCredit) : null;
         } else {
           guideEstimate = null;
           guideCreditMaterialPlans = null;
         }
       }
       setShrineGuideContext({
-        plans: shrineGuidePlans(entries),
+        guildStatus: state.guildStatus,
+        plans: shrineGuidePlans(entries, shrineLevelsByHrid),
         estimate: guideEstimate,
         creditMaterialPlans: guideCreditMaterialPlans || {}
       });
@@ -960,17 +1010,18 @@
       return {
         shrines: entries
           .filter((e) => /^\/guild_buffs\/(tempo|scholar)_(skilling|life)$/.test(e.hrid))
-          .map((e) => ({
-            hrid: e.hrid,
-            level: state.guildBuffLevels == null ? null : currentGuildBuffLevel(e),
-            maxLevel:
-              guildShrineLevelByHrid(e.detail.shrineHrid) === null
-                ? currentGuildBuffLevel(e)
-                : Math.min(e.maxLevel, guildShrineLevelByHrid(e.detail.shrineHrid)),
-            capacityKnown: guildShrineLevelByHrid(e.detail.shrineHrid) !== null,
-            detail: JSON.parse(JSON.stringify(e.detail)),
-            effects: core.guildBuffLevelEffects(e.detail)
-          })),
+          .map((e) => {
+            const cap = guildShrineLevelByHrid(e.detail.shrineHrid);
+            const currentLevel = currentGuildBuffLevel(e);
+            return {
+              hrid: e.hrid,
+              level: state.guildBuffLevels == null ? null : currentLevel,
+              maxLevel: cap === null ? currentLevel : Math.min(e.maxLevel, cap),
+              capacityKnown: cap !== null,
+              detail: JSON.parse(JSON.stringify(e.detail)),
+              effects: core.guildBuffLevelEffects(e.detail)
+            };
+          }),
         inventoryKnown: Array.isArray(state.characterItems),
         inventory: inventoryItemCounts(),
         unitCosts,

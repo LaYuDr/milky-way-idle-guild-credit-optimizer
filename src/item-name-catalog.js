@@ -78,7 +78,8 @@
         if (!locale || typeof locale !== "object") continue;
         const translation = locale.translation && typeof locale.translation === "object" ? locale.translation : locale;
         if (translation.itemNames && typeof translation.itemNames === "object") maps.push(translation.itemNames);
-        if (locale.itemNames && typeof locale.itemNames === "object") maps.push(locale.itemNames);
+        if (locale.itemNames && typeof locale.itemNames === "object" && locale.itemNames !== translation.itemNames)
+          maps.push(locale.itemNames);
       }
     }
     return maps;
@@ -101,9 +102,12 @@
   function extractOfficialItemNameCatalog(roots) {
     const candidates = Array.isArray(roots) ? roots : [roots];
     const names = Object.create(null);
+    const seenMaps = new Set();
     for (const root of candidates) {
       for (const candidate of i18nVariants(root)) {
         for (const itemNames of itemNameMapsFromI18n(candidate)) {
+          if (seenMaps.has(itemNames)) continue;
+          seenMaps.add(itemNames);
           Object.assign(names, catalogFromItemNames(itemNames));
         }
       }
@@ -135,37 +139,6 @@
     return entries;
   }
 
-  function webpackLocaleModuleMap(entries) {
-    const moduleMap = new Map();
-    const anchorPattern = /["']\.\/(?:zh-CN|zh-TW|zh|zh-Hans)\/index\.js["']/i;
-    const pattern = /["']\.\/([^"'\\]+)\/index\.js["']\s*:\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]/g;
-    let scanned = 0;
-    for (const entry of entries) {
-      for (const factory of Object.values(entry[1])) {
-        if (typeof factory !== "function" || scanned >= MAX_WEBPACK_FACTORIES) continue;
-        scanned += 1;
-        let source;
-        try {
-          source = Function.prototype.toString.call(factory);
-        } catch (_) {
-          continue;
-        }
-        if (!anchorPattern.test(source)) continue;
-        for (const match of source.matchAll(pattern)) {
-          const locale = String(match[1] || "")
-            .trim()
-            .toLowerCase()
-            .replaceAll("_", "-");
-          if (locale === "zh" || locale === "zh-cn" || locale === "zh-hans" || locale.startsWith("zh-hans-")) {
-            moduleMap.set("zh-CN", String(match[2]));
-            return moduleMap;
-          }
-        }
-      }
-    }
-    return moduleMap;
-  }
-
   function runWebpackLocaleFactory(factory) {
     const module = { exports: {} };
     const exports = module.exports;
@@ -189,12 +162,11 @@
   }
 
   function validLocaleResourceMap(value, prefix) {
-    return Boolean(
-      value &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
-      Object.keys(value).some((key) => key.startsWith(prefix))
-    );
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    for (const key in value) {
+      if (Object.prototype.hasOwnProperty.call(value, key) && key.startsWith(prefix)) return true;
+    }
+    return false;
   }
 
   function validGameLocaleResources(resources) {
@@ -208,29 +180,51 @@
     );
   }
 
+  const WEBPACK_LOCALE_ANCHOR = /["']\.\/(?:zh-CN|zh-TW|zh|zh-Hans)\/index\.js["']/i;
+  const WEBPACK_LOCALE_ENTRY = /["']\.\/([^"'\\]+)\/index\.js["']\s*:\s*\[\s*(\d+)\s*,\s*(\d+)\s*\]/g;
+
   function extractWebpackItemNameCatalog(pageWindow) {
     const entries = webpackChunkEntries(pageWindow);
     if (!entries.length) return { names: Object.create(null), entryCount: 0, valid: false, source: "webpack-locale" };
-    const expectedModuleId = webpackLocaleModuleMap(entries).get("zh-CN");
-    const preferred = [];
+    let expectedModuleId = null;
+    const factoriesById = new Map();
     const fallback = [];
     let scanned = 0;
     for (const entry of entries) {
-      for (const [moduleId, factory] of Object.entries(entry[1])) {
+      const modules = entry[1];
+      for (const moduleId in modules) {
+        if (!Object.prototype.hasOwnProperty.call(modules, moduleId)) continue;
+        const factory = modules[moduleId];
         if (typeof factory !== "function" || scanned >= MAX_WEBPACK_FACTORIES) continue;
         scanned += 1;
-        if (expectedModuleId && moduleId === expectedModuleId) {
-          preferred.push(factory);
-          continue;
+        let list = factoriesById.get(moduleId);
+        if (!list) {
+          list = [];
+          factoriesById.set(moduleId, list);
         }
-        if (expectedModuleId || fallback.length >= MAX_WEBPACK_CANDIDATES) continue;
+        list.push(factory);
+        if (expectedModuleId && fallback.length >= MAX_WEBPACK_CANDIDATES) continue;
         let source;
         try {
           source = Function.prototype.toString.call(factory);
         } catch (_) {
           continue;
         }
+        if (!expectedModuleId && WEBPACK_LOCALE_ANCHOR.test(source)) {
+          for (const match of source.matchAll(WEBPACK_LOCALE_ENTRY)) {
+            const locale = String(match[1] || "")
+              .trim()
+              .toLowerCase()
+              .replaceAll("_", "-");
+            if (locale === "zh" || locale === "zh-cn" || locale === "zh-hans" || locale.startsWith("zh-hans-")) {
+              expectedModuleId = String(match[2]);
+              break;
+            }
+          }
+        }
         if (
+          !expectedModuleId &&
+          fallback.length < MAX_WEBPACK_CANDIDATES &&
           source.includes("itemNames") &&
           source.includes("actionNames") &&
           source.includes("monsterNames") &&
@@ -239,7 +233,9 @@
           fallback.push(factory);
       }
     }
-    for (const factory of [...preferred, ...fallback].slice(0, MAX_WEBPACK_CANDIDATES)) {
+    const preferred = expectedModuleId ? factoriesById.get(expectedModuleId) || [] : [];
+    const candidates = expectedModuleId ? preferred : fallback;
+    for (const factory of candidates.slice(0, MAX_WEBPACK_CANDIDATES)) {
       try {
         const resources = runWebpackLocaleFactory(factory);
         if (!validGameLocaleResources(resources)) continue;
@@ -321,12 +317,17 @@
       for (const candidate of candidates) found.push(...i18nVariants(candidate));
     }
 
+    const visitedFibers = new Set();
     // The game page is below the i18n provider. Walking its parent chain is
     // dramatically cheaper than repeatedly traversing the entire React tree.
     for (const root of gamePageRoots) {
       for (const initialFiber of fibersFromRoot(root)) {
         let fiber = initialFiber;
-        for (let depth = 0; fiber && depth < 24; depth += 1, fiber = fiber.return) addFiberCandidates(fiber);
+        for (let depth = 0; fiber && depth < 24; depth += 1, fiber = fiber.return) {
+          if (visitedFibers.has(fiber)) break;
+          visitedFibers.add(fiber);
+          addFiberCandidates(fiber);
+        }
       }
     }
     if (found.length) return found;
@@ -334,12 +335,11 @@
     const roots = [documentRef.getElementById && documentRef.getElementById("root"), documentRef.body].filter(Boolean);
     const fibers = [];
     for (const root of roots) fibers.push(...fibersFromRoot(root));
-    const visited = new Set();
     let scanned = 0;
     while (fibers.length && scanned < 1500) {
       const fiber = fibers.pop();
-      if (!fiber || typeof fiber !== "object" || visited.has(fiber)) continue;
-      visited.add(fiber);
+      if (!fiber || typeof fiber !== "object" || visitedFibers.has(fiber)) continue;
+      visitedFibers.add(fiber);
       scanned += 1;
       addFiberCandidates(fiber);
       if (fiber.current) fibers.push(fiber.current);
@@ -418,12 +418,20 @@
     let lastRefreshChanged = false;
 
     function sameNames(left, right) {
-      const leftEntries = Object.entries(left || {});
-      const rightEntries = Object.entries(right || {});
-      return (
-        leftEntries.length === rightEntries.length &&
-        leftEntries.every(([itemHrid, name]) => right && right[itemHrid] === name)
-      );
+      if (left === right) return true;
+      const a = left || Object.create(null);
+      const b = right || Object.create(null);
+      let leftCount = 0;
+      for (const key in a) {
+        if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+        leftCount += 1;
+        if (b[key] !== a[key]) return false;
+      }
+      let rightCount = 0;
+      for (const key in b) {
+        if (Object.prototype.hasOwnProperty.call(b, key)) rightCount += 1;
+      }
+      return leftCount === rightCount;
     }
 
     function refresh() {
@@ -483,10 +491,11 @@
     }
 
     function resolveItemName({ itemHrid, englishFallback, locale }) {
+      const isZh = locale === "zh-CN" || normalizeLocale(locale) === "zh-CN";
+      if (isZh && typeof itemHrid === "string" && current.names[itemHrid]) return current.names[itemHrid];
       const normalized = normalizeItemHrid(itemHrid);
-      const englishName = cleanName(englishFallback) || normalized || String(itemHrid || "");
-      if (normalizeLocale(locale) !== "zh-CN" || !normalized) return englishName;
-      return current.names[normalized] || englishName;
+      if (isZh && normalized && current.names[normalized]) return current.names[normalized];
+      return cleanName(englishFallback) || normalized || String(itemHrid || "");
     }
 
     function coverage(itemHrids) {

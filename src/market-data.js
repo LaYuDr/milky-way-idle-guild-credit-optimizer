@@ -111,24 +111,57 @@
   }
 
   function countMissingMarketEntries(confirmedMarketData, incomingMarketData) {
-    const incomingItems = new Map(createMarketStructure(incomingMarketData));
+    if (!confirmedMarketData || typeof confirmedMarketData !== "object") return 0;
+    const incoming = incomingMarketData && typeof incomingMarketData === "object" ? incomingMarketData : null;
     let missingCount = 0;
-    for (const [itemHrid, confirmedLevels] of createMarketStructure(confirmedMarketData)) {
-      const incomingLevels = incomingItems.get(itemHrid);
-      if (!incomingLevels) {
-        missingCount += 1 + confirmedLevels.reduce((total, [, fields]) => total + 1 + fields.length, 0);
+    for (const itemHrid in confirmedMarketData) {
+      if (!Object.prototype.hasOwnProperty.call(confirmedMarketData, itemHrid)) continue;
+      const confirmedLevels = confirmedMarketData[itemHrid];
+      const hasIncomingItem = incoming !== null && Object.prototype.hasOwnProperty.call(incoming, itemHrid);
+      const incomingLevels = hasIncomingItem ? incoming[itemHrid] : null;
+      if (!hasIncomingItem) {
+        missingCount += 1;
+        if (confirmedLevels && typeof confirmedLevels === "object") {
+          for (const level in confirmedLevels) {
+            if (!Object.prototype.hasOwnProperty.call(confirmedLevels, level)) continue;
+            const quote = confirmedLevels[level];
+            if (!quote || typeof quote !== "object" || Array.isArray(quote)) continue;
+            missingCount += 1;
+            if (Object.prototype.hasOwnProperty.call(quote, "a") && Number.isFinite(Number(quote.a))) missingCount += 1;
+            if (Object.prototype.hasOwnProperty.call(quote, "b") && Number.isFinite(Number(quote.b))) missingCount += 1;
+          }
+        }
         continue;
       }
-      const incomingLevelsByHrid = new Map(incomingLevels);
-      for (const [level, confirmedFields] of confirmedLevels) {
-        const incomingFields = incomingLevelsByHrid.get(level);
-        if (!incomingFields) {
-          missingCount += 1 + confirmedFields.length;
+      if (!confirmedLevels || typeof confirmedLevels !== "object") continue;
+      const validIncomingLevels = incomingLevels && typeof incomingLevels === "object" ? incomingLevels : null;
+      for (const level in confirmedLevels) {
+        if (!Object.prototype.hasOwnProperty.call(confirmedLevels, level)) continue;
+        const quote = confirmedLevels[level];
+        if (!quote || typeof quote !== "object" || Array.isArray(quote)) continue;
+        const incomingQuote =
+          validIncomingLevels && Object.prototype.hasOwnProperty.call(validIncomingLevels, level)
+            ? validIncomingLevels[level]
+            : null;
+        const hasIncomingQuote = Boolean(
+          incomingQuote && typeof incomingQuote === "object" && !Array.isArray(incomingQuote)
+        );
+        const hasA = Object.prototype.hasOwnProperty.call(quote, "a") && Number.isFinite(Number(quote.a));
+        const hasB = Object.prototype.hasOwnProperty.call(quote, "b") && Number.isFinite(Number(quote.b));
+        if (!hasIncomingQuote) {
+          missingCount += 1 + (hasA ? 1 : 0) + (hasB ? 1 : 0);
           continue;
         }
-        for (const field of confirmedFields) {
-          if (!incomingFields.includes(field)) missingCount += 1;
-        }
+        if (
+          hasA &&
+          !(Object.prototype.hasOwnProperty.call(incomingQuote, "a") && Number.isFinite(Number(incomingQuote.a)))
+        )
+          missingCount += 1;
+        if (
+          hasB &&
+          !(Object.prototype.hasOwnProperty.call(incomingQuote, "b") && Number.isFinite(Number(incomingQuote.b)))
+        )
+          missingCount += 1;
       }
     }
     return missingCount;
@@ -188,6 +221,16 @@
     return Object.keys(levels).length ? { itemHrid, levels } : null;
   }
 
+  function levelMetaNormalized(map, level, quote) {
+    const value = map && map[level];
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    if (Object.prototype.hasOwnProperty.call(quote, "a") && !Object.prototype.hasOwnProperty.call(value, "a"))
+      return false;
+    if (Object.prototype.hasOwnProperty.call(quote, "b") && !Object.prototype.hasOwnProperty.call(value, "b"))
+      return false;
+    return true;
+  }
+
   function applyLiveMarketUpdate(liveData, update, options) {
     if (!liveData || typeof liveData !== "object" || !update) return false;
     const revision = Number(options && options.revision);
@@ -202,13 +245,23 @@
     const snapshotTimestampByLevel = { ...(existing.snapshotTimestampByLevel || {}) };
     const snapshotConflictDeferredByLevel = { ...(existing.snapshotConflictDeferredByLevel || {}) };
     const snapshotTimestamp = normalizeMarketTimestamp(options && options.snapshotTimestamp);
-    for (const [level, quote] of Object.entries(levels)) {
+    for (const level in levels) {
+      if (!Object.prototype.hasOwnProperty.call(levels, level)) continue;
+      const quote = levels[level] || {};
+      if (
+        levelMetaNormalized(revisionByLevel, level, quote) &&
+        levelMetaNormalized(receivedAtByLevel, level, quote) &&
+        levelMetaNormalized(snapshotTimestampByLevel, level, quote) &&
+        levelMetaNormalized(snapshotConflictDeferredByLevel, level, quote)
+      ) {
+        continue;
+      }
       const fieldRevisions = Object.create(null);
       const fieldTimes = Object.create(null);
       const fieldSnapshotTimestamps = Object.create(null);
       const fieldConflictDeferrals = Object.create(null);
       for (const field of ["a", "b"]) {
-        if (!Object.prototype.hasOwnProperty.call(quote || {}, field)) continue;
+        if (!Object.prototype.hasOwnProperty.call(quote, field)) continue;
         fieldRevisions[field] = Number(metadataFieldValue(revisionByLevel, level, field, existing.revision));
         fieldTimes[field] = Number(metadataFieldValue(receivedAtByLevel, level, field, existing.receivedAt));
         fieldSnapshotTimestamps[field] = normalizeMarketTimestamp(
@@ -273,29 +326,50 @@
 
     let changed = false;
     let expired = false;
-    for (const [itemHrid, entry] of Object.entries(liveData)) {
-      const levels = { ...((entry && entry.levels) || {}) };
-      const revisionByLevel = { ...((entry && entry.revisionByLevel) || {}) };
-      const receivedAtByLevel = { ...((entry && entry.receivedAtByLevel) || {}) };
-      const snapshotTimestampByLevel = { ...((entry && entry.snapshotTimestampByLevel) || {}) };
-      const snapshotConflictDeferredByLevel = {
-        ...((entry && entry.snapshotConflictDeferredByLevel) || {})
-      };
+    for (const itemHrid of Object.keys(liveData)) {
+      const entry = liveData[itemHrid];
+      const existingLevels = (entry && entry.levels) || {};
+      const existingRevisions = (entry && entry.revisionByLevel) || {};
+      const existingTimes = (entry && entry.receivedAtByLevel) || {};
+      const existingSnapshotTimestamps = (entry && entry.snapshotTimestampByLevel) || {};
+      const existingConflictDeferrals = (entry && entry.snapshotConflictDeferredByLevel) || {};
       const snapshotLevels = snapshotData && snapshotData[itemHrid];
-      for (const [level, quote] of Object.entries(levels)) {
+      let levels = null;
+      let revisionByLevel = null;
+      let receivedAtByLevel = null;
+      let snapshotTimestampByLevel = null;
+      let snapshotConflictDeferredByLevel = null;
+      let remainingLevelCount = 0;
+      let maxRevision = -Infinity;
+      let maxReceivedAt = -Infinity;
+      const ensureCloned = () => {
+        if (levels) return;
+        levels = { ...existingLevels };
+        revisionByLevel = { ...existingRevisions };
+        receivedAtByLevel = { ...existingTimes };
+        snapshotTimestampByLevel = { ...existingSnapshotTimestamps };
+        snapshotConflictDeferredByLevel = { ...existingConflictDeferrals };
+      };
+      for (const level of Object.keys(existingLevels)) {
+        const quote = existingLevels[level];
         const fieldRevisions = Object.create(null);
         const fieldTimes = Object.create(null);
         const fieldSnapshotTimestamps = Object.create(null);
         const fieldConflictDeferrals = Object.create(null);
         const snapshotQuote = snapshotLevels && snapshotLevels[level];
+        let levelChanged =
+          !levelMetaNormalized(existingRevisions, level, quote || {}) ||
+          !levelMetaNormalized(existingTimes, level, quote || {}) ||
+          !levelMetaNormalized(existingSnapshotTimestamps, level, quote || {}) ||
+          !levelMetaNormalized(existingConflictDeferrals, level, quote || {});
         for (const field of ["a", "b"]) {
           if (!Object.prototype.hasOwnProperty.call(quote || {}, field)) continue;
-          const revision = Number(metadataFieldValue(revisionByLevel, level, field, entry.revision));
-          const receivedAt = Number(metadataFieldValue(receivedAtByLevel, level, field, entry.receivedAt));
+          const revision = Number(metadataFieldValue(existingRevisions, level, field, entry.revision));
+          const receivedAt = Number(metadataFieldValue(existingTimes, level, field, entry.receivedAt));
           const baselineTimestamp = normalizeMarketTimestamp(
-            metadataFieldValue(snapshotTimestampByLevel, level, field, entry.snapshotTimestamp ?? previousTimestamp)
+            metadataFieldValue(existingSnapshotTimestamps, level, field, entry.snapshotTimestamp ?? previousTimestamp)
           );
-          const conflictWasDeferred = metadataFieldValue(snapshotConflictDeferredByLevel, level, field, false) === true;
+          const conflictWasDeferred = metadataFieldValue(existingConflictDeferrals, level, field, false) === true;
           const snapshotHasField = Object.prototype.hasOwnProperty.call(snapshotQuote || {}, field);
           const snapshotMatchesLive = snapshotHasField && Number(snapshotQuote[field]) === Number(quote[field]);
           const arrivedDuringRequest = Number.isSafeInteger(revision) && revision > coveredRevision;
@@ -308,6 +382,7 @@
             delete quote[field];
             changed = true;
             expired = true;
+            levelChanged = true;
             continue;
           }
           fieldRevisions[field] = revision;
@@ -319,44 +394,45 @@
                 ? Math.max(baselineTimestamp, nextTimestamp)
                 : baselineTimestamp;
           fieldConflictDeferrals[field] = shouldDeferConflict || conflictWasDeferred;
+          if (Number.isSafeInteger(revision) && revision > maxRevision) maxRevision = revision;
+          if (Number.isFinite(receivedAt) && receivedAt > maxReceivedAt) maxReceivedAt = receivedAt;
           if (
             fieldSnapshotTimestamps[field] !== baselineTimestamp ||
             fieldConflictDeferrals[field] !== conflictWasDeferred
-          )
+          ) {
             changed = true;
+            levelChanged = true;
+          }
         }
-        if (!Object.keys(quote).length) {
+        if (!quote || !Object.keys(quote).length) {
+          ensureCloned();
           delete levels[level];
           delete revisionByLevel[level];
           delete receivedAtByLevel[level];
           delete snapshotTimestampByLevel[level];
           delete snapshotConflictDeferredByLevel[level];
         } else {
-          revisionByLevel[level] = fieldRevisions;
-          receivedAtByLevel[level] = fieldTimes;
-          snapshotTimestampByLevel[level] = fieldSnapshotTimestamps;
-          snapshotConflictDeferredByLevel[level] = fieldConflictDeferrals;
+          remainingLevelCount += 1;
+          if (levelChanged) {
+            ensureCloned();
+            revisionByLevel[level] = fieldRevisions;
+            receivedAtByLevel[level] = fieldTimes;
+            snapshotTimestampByLevel[level] = fieldSnapshotTimestamps;
+            snapshotConflictDeferredByLevel[level] = fieldConflictDeferrals;
+          }
         }
       }
-      if (!Object.keys(levels).length) {
+      if (!remainingLevelCount) {
         delete liveData[itemHrid];
-      } else {
-        const revisions = Object.values(revisionByLevel)
-          .flatMap((value) => Object.values(value || {}))
-          .map(Number)
-          .filter(Number.isSafeInteger);
-        const receivedTimes = Object.values(receivedAtByLevel)
-          .flatMap((value) => Object.values(value || {}))
-          .map(Number)
-          .filter(Number.isFinite);
+      } else if (levels) {
         liveData[itemHrid] = {
           levels,
           revisionByLevel,
           receivedAtByLevel,
           snapshotTimestampByLevel,
           snapshotConflictDeferredByLevel,
-          revision: revisions.length ? Math.max(...revisions) : entry.revision,
-          receivedAt: receivedTimes.length ? Math.max(...receivedTimes) : entry.receivedAt
+          revision: maxRevision > -Infinity ? maxRevision : entry.revision,
+          receivedAt: maxReceivedAt > -Infinity ? maxReceivedAt : entry.receivedAt
         };
       }
     }
@@ -529,7 +605,7 @@
       liveData && liveData[itemHrid] && liveData[itemHrid].levels && liveData[itemHrid].levels[String(level)];
     const minTradable =
       field === "b" && liveQuote?.min !== 0
-        ? (resolveTradableRange(liveData, itemHrid, level).min ?? estimatedBidFloor(marketValue, level))
+        ? (normalizeTradablePrice(liveQuote && liveQuote.min) ?? estimatedBidFloor(marketValue, level))
         : null;
     if (liveQuote && Object.prototype.hasOwnProperty.call(liveQuote, field)) {
       const livePrice = Number(liveQuote[field]);

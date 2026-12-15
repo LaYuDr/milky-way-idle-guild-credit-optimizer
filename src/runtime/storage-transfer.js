@@ -22,6 +22,7 @@
   const planner = `${config.GUILD_BUILDING_PLAN_STORAGE_PREFIX}:[a-zA-Z0-9.-]+:[^:]+`;
   const scoped = [
     new RegExp(`^${planner}$`),
+    new RegExp(`^${planner}:guild:[^:]+$`),
     new RegExp(`^${config.TRIAL_DISPLAY_STORAGE_PREFIX}:${planner}(?::view|:ranking-order)?$`),
     new RegExp(`^${config.TRIAL_HISTORY_STORAGE_PREFIX}:${planner}:[^:]+$`),
     new RegExp(`^mwi-guild-trial-recovery-v1:${planner}:[^:]+:[^:]+$`)
@@ -38,6 +39,8 @@
   function byteSize(entries) {
     return entries.reduce((sum, entry) => sum + 2 * (entry.key.length + entry.rawValue.length), 0);
   }
+  const compareByKey = (a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+
   function fail(code) {
     throw Object.assign(new Error(code), { code });
   }
@@ -90,7 +93,8 @@
         seen.add(entry.key);
         return { key: entry.key, rawValue: entry.rawValue };
       });
-      return { ...backup, entries: entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) };
+      // Use the same code-unit order as Storage snapshots, regardless of locale.
+      return { ...backup, entries: entries.sort(compareByKey) };
     }
     function parse(text) {
       if (typeof text !== "string" || text.length > MAX_TEXT) fail("cacheFileTooLarge");
@@ -100,10 +104,7 @@
       } catch (_) {
         fail("cacheInvalidBackup");
       }
-      const backup = validate(value);
-      // Use the same code-unit order as Storage snapshots, regardless of locale.
-      backup.entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-      return backup;
+      return validate(value);
     }
     function verifyFile(text, expected) {
       return sameEntries(parse(text).entries, expected.entries);
@@ -149,9 +150,7 @@
           else desired.set(key, after);
         }
         const actual = snapshot().entries;
-        const target = [...desired]
-          .map(([key, rawValue]) => ({ key, rawValue }))
-          .sort((a, b) => (a.key < b.key ? -1 : 1));
+        const target = [...desired].map(([key, rawValue]) => ({ key, rawValue })).sort(compareByKey);
         if (storage.getItem(codec.GENERATION_KEY) !== generation || !sameEntries(target, actual))
           fail("cacheDataChanged");
         return { status: "applied", changed: changes.length, needsReload: true };

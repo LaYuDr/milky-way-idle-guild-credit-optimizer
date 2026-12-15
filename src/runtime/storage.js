@@ -233,6 +233,7 @@
       .map(([key, sort]) => [key, { field: sort.field, direction: sort.direction }]);
     return {
       mode: ["week", "project", "player"].includes(source.mode) ? source.mode : "week",
+      selectedGuildScope: shortText(source.selectedGuildScope, 500),
       selectedWeek: shortText(source.selectedWeek, 500),
       selectedProject: shortText(source.selectedProject, 500),
       selectedMember:
@@ -277,16 +278,75 @@
     const rawStorage = storageCodec.guardStorage(options.storage);
     const storage = storageCodec.createStorage(rawStorage);
     const creditHrids = new Set(config.CREDIT_TYPES.map(([hrid]) => hrid));
+    let cachedPlannerKeyHref;
+    let cachedPlannerKeyHostname;
+    let cachedPlannerKey = "";
+    let cachedBuildingDefinitions = null;
+
+    function buildingDefinitionsByHrid() {
+      if (!cachedBuildingDefinitions) {
+        cachedBuildingDefinitions = new Map(buildingDataApi.definitions().map((entry) => [entry.hrid, entry]));
+      }
+      return cachedBuildingDefinitions;
+    }
 
     function guildBuildingPlannerStorageKey() {
+      const href = location && location.href;
+      const hostname = (location && location.hostname) || "game";
+      if (cachedPlannerKey && href === cachedPlannerKeyHref && hostname === cachedPlannerKeyHostname) {
+        return cachedPlannerKey;
+      }
       let characterId = "default";
       try {
-        characterId = new URL(location.href).searchParams.get("characterId") || characterId;
+        characterId = new URL(href).searchParams.get("characterId") || characterId;
       } catch (_) {
         // A per-host fallback still prevents plans from crossing game regions.
       }
-      const hostname = (location && location.hostname) || "game";
-      return `${config.GUILD_BUILDING_PLAN_STORAGE_PREFIX}:${hostname}:${characterId}`;
+      cachedPlannerKeyHref = href;
+      cachedPlannerKeyHostname = hostname;
+      cachedPlannerKey = `${config.GUILD_BUILDING_PLAN_STORAGE_PREFIX}:${hostname}:${characterId}`;
+      return cachedPlannerKey;
+    }
+
+    function guildBuildingPlannerGuildKey(guildId) {
+      const normalized = String(guildId || "").trim();
+      return normalized
+        ? `${guildBuildingPlannerStorageKey()}:guild:${encodeURIComponent(normalized)}`
+        : guildBuildingPlannerStorageKey();
+    }
+
+    function plannerRecordGuildId(stored) {
+      if (!stored || typeof stored !== "object") return "";
+      return String(
+        stored.guildId || stored.guildPointHistory?.guildId || stored.guildPointSnapshot?.guildId || ""
+      ).trim();
+    }
+
+    function savedGuildBuildingPlannerGuildId() {
+      try {
+        const raw = storage && storage.getItem(guildBuildingPlannerStorageKey());
+        return raw ? plannerRecordGuildId(JSON.parse(raw)) : "";
+      } catch (_) {
+        return "";
+      }
+    }
+
+    function archivePrimaryGuildBuildingPlanner(expectedGuildId = "") {
+      try {
+        if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function") return false;
+        const primaryRaw = storage.getItem(guildBuildingPlannerStorageKey());
+        if (!primaryRaw) return false;
+        const stored = JSON.parse(primaryRaw);
+        const storedGuildId = plannerRecordGuildId(stored) || String(expectedGuildId || "").trim();
+        if (!storedGuildId) return false;
+        const bucketKey = guildBuildingPlannerGuildKey(storedGuildId);
+        if (storage.getItem(bucketKey) === null) {
+          setItemWithQuotaFallback(bucketKey, primaryRaw);
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
     }
 
     function trialHistoryPrefix() {
@@ -353,10 +413,11 @@
     function loadTrialHistory() {
       const records = [];
       let failed = false;
+      const prefix = trialHistoryPrefix();
       try {
         for (let index = 0; index < storage.length; index += 1) {
           const key = storage.key(index);
-          if (!key || !key.startsWith(trialHistoryPrefix())) continue;
+          if (!key || !key.startsWith(prefix)) continue;
           try {
             let record;
             const text = storage.getItem(key, (value) => {
@@ -415,9 +476,10 @@
 
     function trialRecoveryBackupCount() {
       let count = 0;
+      const prefix = trialRecoveryPrefix();
       try {
         for (let index = 0; index < rawStorage.length; index += 1)
-          if (rawStorage.key(index)?.startsWith(trialRecoveryPrefix())) count += 1;
+          if (rawStorage.key(index)?.startsWith(prefix)) count += 1;
       } catch (_) {
         // Counting is optional; failures must not interrupt history browsing.
       }
@@ -435,9 +497,9 @@
       );
     }
 
-    function setItemWithQuotaFallback(key, value) {
+    function setItemWithQuotaFallback(key, value, options) {
       try {
-        storage.setItem(key, value);
+        storage.setItem(key, value, options);
       } catch (error) {
         if (!isQuotaError(error)) throw error;
         // Evict regenerable market caches before failing a core user save.
@@ -450,21 +512,23 @@
             }
           }
         }
-        storage.setItem(key, value);
+        storage.setItem(key, value, options);
       }
     }
 
     function loadTrialRecoveryBackups() {
       const backups = [];
+      const recoveryPrefix = trialRecoveryPrefix();
+      const historyPrefix = trialHistoryPrefix();
       for (let index = 0; index < rawStorage.length; index += 1) {
         const key = rawStorage.key(index);
-        if (!key?.startsWith(trialRecoveryPrefix())) continue;
+        if (!key?.startsWith(recoveryPrefix)) continue;
         try {
           const backup = JSON.parse(storageCodec.decode(rawStorage.getItem(key)));
           if (
             backup?.schemaVersion !== 1 ||
             typeof backup.recordKey !== "string" ||
-            backup.storageKey !== trialHistoryPrefix() + encodeURIComponent(backup.recordKey) ||
+            backup.storageKey !== historyPrefix + encodeURIComponent(backup.recordKey) ||
             typeof backup.rawValue !== "string"
           )
             continue;
@@ -477,7 +541,9 @@
     }
 
     function backupTrialValue(record, previousRaw) {
-      const prefix = trialRecoveryPrefix() + encodeURIComponent(record.key) + ":";
+      const encodedKey = encodeURIComponent(record.key);
+      const prefix = trialRecoveryPrefix() + encodedKey + ":";
+      const expectedStorageKey = trialHistoryPrefix() + encodedKey;
       // Retrying a failed recovery must not accumulate identical backup copies.
       for (let index = 0; index < rawStorage.length; index += 1) {
         const key = rawStorage.key(index);
@@ -487,7 +553,7 @@
           if (
             previous.schemaVersion === 1 &&
             previous.recordKey === record.key &&
-            previous.storageKey === trialHistoryPrefix() + encodeURIComponent(record.key) &&
+            previous.storageKey === expectedStorageKey &&
             previous.rawValue === previousRaw
           )
             return;
@@ -498,7 +564,7 @@
       const backup = {
         schemaVersion: 1,
         recordKey: record.key,
-        storageKey: trialHistoryPrefix() + encodeURIComponent(record.key),
+        storageKey: expectedStorageKey,
         rawValue: previousRaw,
         savedAt: Date.now()
       };
@@ -506,7 +572,7 @@
       do {
         key = prefix + (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`);
       } while (rawStorage.getItem(key) !== null);
-      const text = storageCodec.encode(JSON.stringify(backup));
+      const text = storageCodec.encode(JSON.stringify(backup), { trustedJson: true });
       rawStorage.setItem(key, text);
       if (rawStorage.getItem(key) !== text) throw new Error("Trial recovery backup was not saved");
     }
@@ -527,10 +593,11 @@
       const changed = () => {
         throw Object.assign(new Error("Local trial data changed"), { code: "trialImportChanged" });
       };
+      const historyPrefix = trialHistoryPrefix();
       try {
         const validated = trialHistoryApi.parseImport(JSON.stringify({ schemaVersion: 2, records: incoming }));
         for (const record of validated) {
-          const key = trialHistoryPrefix() + encodeURIComponent(record.key);
+          const key = historyPrefix + encodeURIComponent(record.key);
           const { status, previousRaw } = inspectTrialImport(record);
           if (status === "duplicate") {
             duplicates += 1;
@@ -545,7 +612,7 @@
             if (approved.get(record.key) !== previousRaw) changed();
             backupTrialValue(record, previousRaw);
           }
-          const text = storageCodec.encode(JSON.stringify(record));
+          const text = storageCodec.encode(JSON.stringify(record), { trustedJson: true });
           if (rawStorage.getItem(key) !== previousRaw) changed();
           rawStorage.setItem(key, text);
           written.push({ key, text, previousRaw, mode });
@@ -619,7 +686,8 @@
                   )
                 }
               : {})
-          })
+          }),
+          { trustedJson: true }
         );
         return true;
       } catch (_) {
@@ -729,7 +797,8 @@
       }
     }
 
-    function loadSavedGuildBuildingPlannerState() {
+    function loadSavedGuildBuildingPlannerState(guildId = "") {
+      const normalizedGuildId = String(guildId || "").trim();
       const fallback = {
         plans: [],
         manualGuildPoints: null,
@@ -740,15 +809,39 @@
         category: "all",
         search: "",
         constructionUi: normalizeConstructionUi(null),
-        guildPointHistory: normalizeGuildPointHistory(null),
+        guildPointHistory: normalizeGuildPointHistory(normalizedGuildId ? { guildId: normalizedGuildId } : null),
         guildPointSnapshot: null
       };
       try {
-        const raw = storage && storage.getItem(guildBuildingPlannerStorageKey());
+        let targetKey = guildBuildingPlannerStorageKey();
+        let raw = null;
+        let stored = null;
+        if (normalizedGuildId) {
+          const bucketKey = guildBuildingPlannerGuildKey(normalizedGuildId);
+          const bucketRaw = storage && storage.getItem(bucketKey);
+          if (bucketRaw) {
+            targetKey = bucketKey;
+            raw = bucketRaw;
+          } else {
+            const primaryRaw = storage && storage.getItem(targetKey);
+            if (!primaryRaw) return fallback;
+            const primaryStored = JSON.parse(primaryRaw);
+            const primaryGuildId = plannerRecordGuildId(primaryStored);
+            if (primaryGuildId && primaryGuildId !== normalizedGuildId) {
+              archivePrimaryGuildBuildingPlanner(primaryGuildId);
+              return fallback;
+            }
+            targetKey = bucketKey;
+            raw = primaryRaw;
+            stored = primaryStored;
+          }
+        } else {
+          raw = storage && storage.getItem(targetKey);
+        }
         if (!raw) return fallback;
-        const stored = JSON.parse(raw);
+        if (stored === null) stored = JSON.parse(raw);
         if (!stored || typeof stored !== "object") return fallback;
-        const definitions = new Map(buildingDataApi.definitions().map((entry) => [entry.hrid, entry]));
+        const definitions = buildingDefinitionsByHrid();
         const seenBuildingHrids = new Set();
         const plans = Array.isArray(stored.plans)
           ? stored.plans.flatMap((plan) => {
@@ -807,7 +900,7 @@
         if (!validStart) {
           // Freeze the migrated boundary once without rewriting unrelated planner data.
           try {
-            storage.setItem(guildBuildingPlannerStorageKey(), JSON.stringify({ ...stored, guildPointForecastStartAt }));
+            storage.setItem(targetKey, JSON.stringify({ ...stored, guildPointForecastStartAt }));
           } catch (_) {
             forecastSaveFailed = true;
           }
@@ -847,33 +940,41 @@
       }
     }
 
-    function persistGuildBuildingPlannerState(state) {
+    function persistGuildBuildingPlannerState(state, explicitGuildId) {
       try {
         if (!storage || typeof storage.setItem !== "function") return false;
-        setItemWithQuotaFallback(
-          guildBuildingPlannerStorageKey(),
-          JSON.stringify({
-            schemaVersion: GUILD_BUILDING_PLANNER_SCHEMA_VERSION,
-            rulesVersion: buildingDataApi.RULES_VERSION,
-            manualGuildPoints: state.manualGuildPoints,
-            guildPointForecastStartAt: state.guildPointForecastStartAt,
-            guildPointPlanningWeeks: state.guildPointPlanningWeeks,
-            category: state.buildingCategory,
-            search: shortText(state.buildingSearch),
-            constructionUi: normalizeConstructionUi(state.constructionUi, state.buildingPlans),
-            guildPointHistory: normalizeGuildPointHistory(state.guildPointHistory),
-            guildPointSnapshot: normalizeGuildPointSnapshot({
-              ...state.guildPointSummary,
-              weekStartAt: state.guildWeekStartAt,
-              observedAt: state.guildPointSummaryObservedAt
-            }),
-            plans: state.buildingPlans.map((plan) => ({
-              buildingHrid: plan.buildingHrid,
-              startLevel: plan.startLevel,
-              targetLevel: plan.targetLevel
-            }))
-          })
-        );
+        if (state && state.guildStatus === "none") return true;
+        const guildId = String(
+          explicitGuildId ??
+            state?.guildId ??
+            state?.guildPointSummary?.guildId ??
+            state?.guildPointHistory?.guildId ??
+            ""
+        ).trim();
+        const serialized = JSON.stringify({
+          schemaVersion: GUILD_BUILDING_PLANNER_SCHEMA_VERSION,
+          rulesVersion: buildingDataApi.RULES_VERSION,
+          ...(guildId ? { guildId } : {}),
+          manualGuildPoints: state.manualGuildPoints,
+          guildPointForecastStartAt: state.guildPointForecastStartAt,
+          guildPointPlanningWeeks: state.guildPointPlanningWeeks,
+          category: state.buildingCategory,
+          search: shortText(state.buildingSearch),
+          constructionUi: normalizeConstructionUi(state.constructionUi, state.buildingPlans),
+          guildPointHistory: normalizeGuildPointHistory(state.guildPointHistory),
+          guildPointSnapshot: normalizeGuildPointSnapshot({
+            ...state.guildPointSummary,
+            weekStartAt: state.guildWeekStartAt,
+            observedAt: state.guildPointSummaryObservedAt
+          }),
+          plans: state.buildingPlans.map((plan) => ({
+            buildingHrid: plan.buildingHrid,
+            startLevel: plan.startLevel,
+            targetLevel: plan.targetLevel
+          }))
+        });
+        setItemWithQuotaFallback(guildBuildingPlannerStorageKey(), serialized);
+        if (guildId) setItemWithQuotaFallback(guildBuildingPlannerGuildKey(guildId), serialized);
         return true;
       } catch (_) {
         // Keep the current page state when browser storage is unavailable.
@@ -976,11 +1077,18 @@
       }
     }
 
-    function persistMarketSnapshot(snapshot, fetchedAt) {
+    function persistMarketSnapshot(snapshot, fetchedAt, options) {
       try {
         if (!storage || typeof storage.setItem !== "function") return false;
         const timestamp = marketDataApi.normalizeMarketTimestamp(snapshot && snapshot.timestamp);
-        const marketData = marketDataApi.sanitizeMarketData(snapshot && snapshot.marketData);
+        const marketData =
+          options &&
+          options.sanitized === true &&
+          snapshot &&
+          snapshot.marketData &&
+          typeof snapshot.marketData === "object"
+            ? snapshot.marketData
+            : marketDataApi.sanitizeMarketData(snapshot && snapshot.marketData);
         const normalizedFetchedAt = Number(fetchedAt);
         if (
           timestamp <= 0 ||
@@ -991,7 +1099,8 @@
           return false;
         storage.setItem(
           config.MARKETPLACE_SNAPSHOT_STORAGE_KEY,
-          JSON.stringify({ schemaVersion: 1, fetchedAt: normalizedFetchedAt, timestamp, marketData })
+          JSON.stringify({ schemaVersion: 1, fetchedAt: normalizedFetchedAt, timestamp, marketData }),
+          { trustedJson: true }
         );
         return true;
       } catch (_) {
@@ -1065,6 +1174,9 @@
 
     return {
       guildBuildingPlannerStorageKey,
+      guildBuildingPlannerGuildKey,
+      savedGuildBuildingPlannerGuildId,
+      archivePrimaryGuildBuildingPlanner,
       loadTrialHistory,
       loadTrialViewState,
       saveTrialViewState,

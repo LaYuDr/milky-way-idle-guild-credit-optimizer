@@ -110,12 +110,33 @@
     );
   }
 
+  function deepEqual(left, right) {
+    if (left === right) return true;
+    if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
+    const leftIsArray = Array.isArray(left);
+    if (leftIsArray !== Array.isArray(right)) return false;
+    if (leftIsArray) {
+      if (left.length !== right.length) return false;
+      for (let i = 0; i < left.length; i += 1) {
+        if (!deepEqual(left[i], right[i])) return false;
+      }
+      return true;
+    }
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    if (leftKeys.length !== rightKeys.length) return false;
+    for (let i = 0; i < leftKeys.length; i += 1) {
+      const key = leftKeys[i];
+      if (!Object.hasOwn(right, key) || !deepEqual(left[key], right[key])) return false;
+    }
+    return true;
+  }
+
   function trialContextChanged(before, after) {
     if (before === after) return false;
-    const sameData = (left, right) => left === right || contentSignature(left) === contentSignature(right);
     if (
-      !sameData(before.guild, after.guild) ||
-      !sameData(before.weeklyTrialSet, after.weeklyTrialSet) ||
+      !deepEqual(before.guild, after.guild) ||
+      !deepEqual(before.weeklyTrialSet, after.weeklyTrialSet) ||
       !sameMemberFields(before.roster, after.roster, ["name"]) ||
       !sameMemberFields(before.signups, after.signups, [
         "signedUpSkillingTrialHrid",
@@ -138,12 +159,7 @@
     return typeof value === "number" ? value : Date.parse(value);
   }
 
-  // Historical joins may belong to a previous membership period. Only use the
-  // current guild roster's evidence when displaying a member's joining time.
-  function currentMemberJoinedAt(context = {}, identity = {}) {
-    if (context.guild?.id == null || identity.id == null || !Object.hasOwn(context.roster || {}, identity.id))
-      return null;
-    const entry = context.membershipEvidence?.find((entry) => entry.characterId === String(identity.id));
+  function validJoinedAtEntry(entry) {
     return entry &&
       Number.isSafeInteger(entry.joinedAt) &&
       entry.joinedAt > 0 &&
@@ -154,13 +170,26 @@
       : null;
   }
 
+  // Historical joins may belong to a previous membership period. Only use the
+  // current guild roster's evidence when displaying a member's joining time.
+  function currentMemberJoinedAt(context = {}, identity = {}) {
+    if (context.guild?.id == null || identity.id == null || !Object.hasOwn(context.roster || {}, identity.id))
+      return null;
+    const entry = context.membershipEvidence?.find((entry) => entry.characterId === String(identity.id));
+    return validJoinedAtEntry(entry);
+  }
+
   function currentMembershipRankings(context = {}) {
     if (context.guild?.id == null) return [];
+    const evidenceById = new Map();
+    for (const entry of context.membershipEvidence || []) {
+      if (entry && !evidenceById.has(entry.characterId)) evidenceById.set(entry.characterId, entry);
+    }
     return Object.entries(context.roster || {}).map(([id, member]) => ({
       key: JSON.stringify(["id", id]),
       id,
       name: member?.name || context.members?.[id]?.name || "",
-      joinedAt: currentMemberJoinedAt(context, { id })
+      joinedAt: validJoinedAtEntry(evidenceById.get(String(id)))
     }));
   }
 
@@ -342,14 +371,28 @@
       typeof guild.currentWeekStartAt === "number" ? guild.currentWeekStartAt : Date.parse(guild.currentWeekStartAt);
     if (!Number.isSafeInteger(weekStartAt) || weekStartAt <= 0 || weekStartAt > capturedAt) return [];
     const trials = objectData(guild.currentTrialsData);
+    const rowsByTrial = new Map();
+    for (const row of message.guildTrialStatList) {
+      if (!row || !row.trialHrid) continue;
+      let list = rowsByTrial.get(row.trialHrid);
+      if (!list) {
+        list = [];
+        rowsByTrial.set(row.trialHrid, list);
+      }
+      list.push(row);
+    }
+    const weekTrials = {
+      skilling: Object.keys(trials.skilling?.parties || {}),
+      combat: Object.keys(trials.combat?.parties || {})
+    };
     const snapshots = [];
     for (const kind of ["skilling", "combat"]) {
       for (const [trialHrid, party] of Object.entries(trials[kind]?.parties || {})) {
         if (party?.done !== true) continue;
-        const rows = message.guildTrialStatList.filter((row) => row && row.trialHrid === trialHrid);
+        const rows = rowsByTrial.get(trialHrid);
         // Empty responses can occur while the server is publishing stats.
         // Never let them overwrite an already captured complete result.
-        if (!rows.length) continue;
+        if (!rows || !rows.length) continue;
         const members = {};
         for (const row of rows) {
           const member = context.members?.[row.characterId];
@@ -368,9 +411,7 @@
                   trialHrid,
                   kind,
                   capturedAt,
-                  weekTrials: Object.fromEntries(
-                    ["skilling", "combat"].map((kind) => [kind, Object.keys(trials[kind]?.parties || {})])
-                  ),
+                  weekTrials,
                   points: trials.points?.[trialHrid] ?? null,
                   party,
                   rows,
@@ -551,6 +592,81 @@
 
   function historyProjectKey(record) {
     return JSON.stringify([record.kind, record.trialHrid]);
+  }
+
+  function recordGuildScope(record) {
+    if (record?.guildId != null && String(record.guildId)) {
+      const guildId = String(record.guildId);
+      return {
+        key: JSON.stringify(["guild", guildId]),
+        kind: "guild",
+        guildId,
+        name: String(record.guildName || guildId)
+      };
+    }
+    const name = record?.guildName ? String(record.guildName) : "";
+    return {
+      key: JSON.stringify(["manual", name || null]),
+      kind: "manual",
+      guildId: null,
+      name
+    };
+  }
+
+  function guildScopes(records = [], context = {}) {
+    const liveGuildId = context?.guild?.id != null && String(context.guild.id) ? String(context.guild.id) : "";
+    const liveGuildName = typeof context?.guild?.name === "string" ? context.guild.name : "";
+    const byKey = new Map();
+    for (const record of records) {
+      const scope = recordGuildScope(record);
+      const time = snapshotTime(record);
+      const existing = byKey.get(scope.key);
+      if (!existing) {
+        byKey.set(scope.key, {
+          ...scope,
+          count: 1,
+          latestAt: time,
+          current: Boolean(liveGuildId && scope.kind === "guild" && scope.guildId === liveGuildId)
+        });
+      } else {
+        existing.count += 1;
+        if (time >= existing.latestAt) {
+          existing.latestAt = time;
+          if (scope.name) existing.name = scope.name;
+        }
+      }
+    }
+    if (liveGuildId) {
+      const key = JSON.stringify(["guild", liveGuildId]);
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.current = true;
+        if (liveGuildName) existing.name = liveGuildName;
+      } else {
+        byKey.set(key, {
+          key,
+          kind: "guild",
+          guildId: liveGuildId,
+          name: liveGuildName || liveGuildId,
+          count: 0,
+          latestAt: Number.MAX_SAFE_INTEGER,
+          current: true
+        });
+      }
+    }
+    return [...byKey.values()].sort(
+      (a, b) =>
+        Number(b.current) - Number(a.current) ||
+        Number(a.kind === "manual") - Number(b.kind === "manual") ||
+        b.latestAt - a.latestAt ||
+        memberCollator.compare(a.name, b.name) ||
+        a.key.localeCompare(b.key)
+    );
+  }
+
+  function filterRecordsByGuildScope(records = [], scopeKey = "") {
+    if (!scopeKey) return records;
+    return records.filter((record) => recordGuildScope(record).key === scopeKey);
   }
 
   // Group records for display only: never combine member rows or discard duplicates.
@@ -739,19 +855,18 @@
     )
       return null;
     const lineup = context.weeklyTrialSet;
-    const projects = [
-      ...new Set(
-        Array.isArray(lineup?.skillHrids) && Array.isArray(lineup?.combatHrids)
-          ? [...lineup.skillHrids, ...lineup.combatHrids].filter((hrid) => typeof hrid === "string" && hrid)
-          : ["skilling", "combat"].flatMap((kind) => Object.keys(trials[kind]?.parties || {}))
-      )
-    ];
-    if (!projects.length) return null;
+    const projectSet = new Set(
+      Array.isArray(lineup?.skillHrids) && Array.isArray(lineup?.combatHrids)
+        ? [...lineup.skillHrids, ...lineup.combatHrids].filter((hrid) => typeof hrid === "string" && hrid)
+        : ["skilling", "combat"].flatMap((kind) => Object.keys(trials[kind]?.parties || {}))
+    );
+    if (!projectSet.size) return null;
     const latest = new Map();
+    const guildIdString = String(guild.id);
     for (const record of records) {
       if (
-        record.guildId !== String(guild.id) ||
-        !projects.includes(record.trialHrid) ||
+        record.guildId !== guildIdString ||
+        !projectSet.has(record.trialHrid) ||
         record.party?.done !== true ||
         !Number.isFinite(record.weekStartAt) ||
         record.weekStartAt >= week ||
@@ -769,12 +884,12 @@
     }
     const matched = latest.size;
     const sum = [...latest.values()].reduce((total, record) => total + record.points, 0);
-    const total = matched ? sum + (sum / matched) * (projects.length - matched) : null;
+    const total = matched ? sum + (sum / matched) * (projectSet.size - matched) : null;
     return {
       total: total !== null && Number.isFinite(total) ? total : null,
       matched,
-      missing: projects.length - matched,
-      count: projects.length
+      missing: projectSet.size - matched,
+      count: projectSet.size
     };
   }
 
@@ -1014,6 +1129,23 @@
         }
       }
     }
+    const countInRange = (sorted, low, high) => {
+      let lo = 0;
+      let hi = sorted.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (sorted[mid] < low) lo = mid + 1;
+        else hi = mid;
+      }
+      const start = lo;
+      hi = sorted.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (sorted[mid] <= high) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo - start;
+    };
     // Flag gaps before/between saved weeks without inventing zero contributions.
     for (const guild of guilds.values()) {
       const guildWeeks = [...weeks.values()].filter((week) => week.guild === guild && Number.isFinite(week.at));
@@ -1023,8 +1155,8 @@
           ...new Set(
             guildWeeks.filter((week) => week.records.some((record) => record.kind === kind)).map((week) => week.at)
           )
-        ];
-        kindDates[kind] = dates.length ? { dates, latest: Math.max(...dates) } : null;
+        ].sort((a, b) => a - b);
+        kindDates[kind] = dates.length ? { dates, latest: dates[dates.length - 1] } : null;
       }
       for (const [key, evidence] of guild.evidence) {
         const player = players.get(key);
@@ -1040,10 +1172,7 @@
             );
             const last = Math.min(info.latest, entry.observedAt);
             const expected = Math.max(0, Math.floor((last - first) / WEEK_MS) + 1);
-            let covered = 0;
-            for (const at of info.dates) {
-              if (at >= first && at <= last) covered += 1;
-            }
+            const covered = expected > 0 ? countInRange(info.dates, first, last) : 0;
             if (covered < expected) {
               hasGap = true;
               break;
@@ -1113,20 +1242,55 @@
         trialDetail: { ...catalog.get(record.trialHrid)?.trialDetail, ...record.trialDetail }
       });
     const groups = new Map(historyProjects(captured, details).map((group) => [group.key, group.records]));
+    const targetId = identity.id != null ? String(identity.id) : null;
+    const targetName = identity.name;
     return historyProjects([...catalog.values()], details).map((group) => {
       const project = group.records[0];
-      const player = participationRankings(groups.get(group.key) || []).find((entry) =>
-        identity.id != null ? entry.id === String(identity.id) : entry.id === null && entry.name === identity.name
-      );
-      const average = player?.[group.kind].average ?? null;
-      const samples = player?.all.count || 0;
+      const projectRecords = groups.get(group.key) || [];
+      const seenRecords = new Set();
+      let participations = 0;
+      let samples = 0;
+      let average = null;
+      for (const record of projectRecords) {
+        if (seenRecords.has(record.key)) continue;
+        seenRecords.add(record.key);
+        let matchedRow = null;
+        for (const row of record.rows) {
+          const rowIdentity = memberIdentity(record, row);
+          if (rowIdentity.id === null && !rowIdentity.name) continue;
+          const matches =
+            targetId !== null
+              ? rowIdentity.id === targetId
+              : rowIdentity.id === null && rowIdentity.name === targetName;
+          if (matches) {
+            matchedRow = row;
+            break;
+          }
+        }
+        if (!matchedRow) continue;
+        participations += 1;
+        const fields =
+          record.kind === "skilling" ? ["workDone"] : ["damageDealt", "healingDone", "premitigatedDamageTaken"];
+        let multipleSum = 0;
+        let multipleCount = 0;
+        for (const field of fields) {
+          const value = metricAverageMultiple(record, matchedRow, field, summarizeMetric(record, field));
+          if (value !== null) {
+            multipleSum += value;
+            multipleCount += 1;
+          }
+        }
+        if (!multipleCount) continue;
+        samples += 1;
+        average = average === null ? multipleSum : average + (multipleSum - average) / samples;
+      }
       const total = average === null ? null : average * samples;
       return {
         key: group.key,
         kind: group.kind,
         trialHrid: project.trialHrid,
         trialDetail: details[project.trialHrid] || project.trialDetail,
-        participations: player?.participations || 0,
+        participations,
         average,
         samples,
         total: Number.isFinite(total) ? total : null
@@ -1150,27 +1314,28 @@
     };
   }
 
+  const ALLOWED_SORT_FIELDS = new Set([
+    "member",
+    "level",
+    "workDone",
+    "workShare",
+    "workMultiple",
+    "damageDealt",
+    "healingDone",
+    "premitigatedDamageTaken",
+    "damageDealtShare",
+    "damageDealtMultiple",
+    "healingDoneShare",
+    "healingDoneMultiple",
+    "premitigatedDamageTakenShare",
+    "premitigatedDamageTakenMultiple"
+  ]);
+  const COMBAT_DERIVED_SORT_PATTERN = /^(damageDealt|healingDone|premitigatedDamageTaken)(Share|Multiple)$/;
+
   function sortEntries(entries, sort) {
     const result = [...entries];
-    if (
-      !sort ||
-      ![
-        "member",
-        "level",
-        "workDone",
-        "workShare",
-        "workMultiple",
-        "damageDealt",
-        "healingDone",
-        "premitigatedDamageTaken",
-        ...["damageDealt", "healingDone", "premitigatedDamageTaken"].flatMap((field) => [
-          field + "Share",
-          field + "Multiple"
-        ])
-      ].includes(sort.field)
-    )
-      return result;
-    const combatDerived = /^(damageDealt|healingDone|premitigatedDamageTaken)(Share|Multiple)$/.exec(sort.field);
+    if (!sort || !ALLOWED_SORT_FIELDS.has(sort.field)) return result;
+    const combatDerived = COMBAT_DERIVED_SORT_PATTERN.exec(sort.field);
     const summaries = new Map();
     if (combatDerived)
       for (const { record } of result)
@@ -1238,6 +1403,9 @@
   }
 
   return {
+    recordGuildScope,
+    guildScopes,
+    filterRecordsByGuildScope,
     historyProjectKey,
     historyProjects,
     historyWeeks,

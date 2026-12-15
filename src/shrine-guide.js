@@ -25,6 +25,7 @@
     if (!plan || typeof plan.guildBuffHrid !== "string" || typeof plan.shrineHrid !== "string") return null;
     const targetLevel = positiveInteger(plan.targetLevel);
     const currentLevel = Math.max(0, Math.floor(Number(plan.currentLevel) || 0));
+    const cap = nonNegativeInteger(plan.cap);
     if (!targetLevel) return null;
     return {
       guildBuffHrid: plan.guildBuffHrid,
@@ -33,6 +34,7 @@
       label: String(plan.label || plan.guildBuffHrid),
       currentLevel,
       targetLevel,
+      cap,
       complete: currentLevel >= targetLevel
     };
   }
@@ -116,8 +118,15 @@
       activeCredit: null
     };
     if (!base.enabled) return base;
+    if (settings.guildStatus === "none") return { ...base, status: "no_guild" };
     if (!plans.length) return { ...base, status: "no_plans" };
     if (!base.targetPlans.length) return { ...base, status: "complete" };
+    if (
+      base.targetPlans.every(
+        (plan) => plan.cap !== null && plan.currentLevel >= plan.cap && plan.targetLevel > plan.cap
+      )
+    )
+      return { ...base, status: "above_cap" };
     if (!settings.estimate || !Array.isArray(settings.estimate.rows)) return { ...base, status: "loading" };
 
     const creditOrder = Array.isArray(settings.creditOrder) ? settings.creditOrder : [];

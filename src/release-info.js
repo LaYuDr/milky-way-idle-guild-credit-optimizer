@@ -40,20 +40,20 @@
             reject(new Error("更新检查超时"));
           }, timeoutMs);
         });
-        const release = await Promise.race([
-          (async () => {
-            const response = await fetchImpl(source.url, {
-              cache: "no-store",
-              signal: controller && controller.signal
-            });
-            if (!response || !response.ok)
-              throw new Error(`更新信息请求失败 (${(response && response.status) || "未知"})`);
-            const latestVersion = parseUserScriptVersion(await response.text());
-            if (!latestVersion) throw new Error("未找到最新版本号");
-            return { latestVersion, installUrl: source.installUrl || source.url };
-          })(),
-          timeoutPromise
-        ]);
+        const fetchPromise = (async () => {
+          const response = await fetchImpl(source.url, {
+            cache: "no-store",
+            signal: controller && controller.signal
+          });
+          if (!response || !response.ok)
+            throw new Error(`更新信息请求失败 (${(response && response.status) || "未知"})`);
+          const latestVersion = parseUserScriptVersion(await response.text());
+          if (!latestVersion) throw new Error("未找到最新版本号");
+          return { latestVersion, installUrl: source.installUrl || source.url };
+        })();
+        // Prevent late rejections after timeout from becoming unhandled rejections.
+        fetchPromise.catch(() => {});
+        const release = await Promise.race([fetchPromise, timeoutPromise]);
         return release;
       } finally {
         if (timeout !== null) clearTimer(timeout);

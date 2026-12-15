@@ -42,6 +42,22 @@
     "guildBuildingLevelDict",
     "guildBuildingLevels"
   ];
+  const GUILD_SHRINE_LEVEL_FIELDS = [
+    "guildShrineMap",
+    "guildShrineDict",
+    "guildShrines",
+    "guildShrineLevelMap",
+    "guildShrineLevelDict",
+    "guildShrineLevels",
+    ...GUILD_BUILDING_LEVEL_FIELDS
+  ];
+  const GUILD_BUILDING_DETAIL_FIELDS = ["guildBuildingDetailMap", "guildBuildingDetailDict", "guildBuildingDetails"];
+  const GUILD_SHRINE_DETAIL_FIELDS = [
+    "guildShrineDetailMap",
+    "guildShrineDetailDict",
+    "guildShrineDetails",
+    ...GUILD_BUILDING_DETAIL_FIELDS
+  ];
 
   function guildWeekStartTimestamp(value) {
     const numeric = Number(value);
@@ -54,6 +70,64 @@
     let currentWeekGuildPoints = Number.isSafeInteger(state.guildPointSummary?.currentWeekPoints)
       ? state.guildPointSummary.currentWeekPoints
       : undefined;
+
+    function resetGuildState() {
+      currentWeekGuildPoints = undefined;
+      state.guildShrineLevels = null;
+      state.guildBuildingLevels = null;
+      state.guildBuildingLevelsComplete = false;
+      state.guildPointSummary = null;
+      state.guildWeekStartAt = null;
+      state.guildPointSummaryObservedAt = null;
+      state.guildPointSummaryCached = false;
+    }
+
+    function applyGuildPointSnapshot(snapshotState) {
+      if (!snapshotState || typeof snapshotState !== "object") return false;
+      Object.assign(state, snapshotState);
+      currentWeekGuildPoints = Number.isSafeInteger(state.guildPointSummary?.currentWeekPoints)
+        ? state.guildPointSummary.currentWeekPoints
+        : undefined;
+      return true;
+    }
+
+    function setGuildContext(next) {
+      const previousStatus = state.guildStatus || "unknown";
+      const previousGuildId = String(state.guildId || "");
+      const previousGuildName = String(state.guildName || "");
+      if (!next || typeof next !== "object") {
+        return { changed: false, switched: false, status: previousStatus, guildId: previousGuildId, previousGuildId };
+      }
+      if (next.status === "none") {
+        const changed =
+          previousStatus !== "none" ||
+          previousGuildId !== "" ||
+          previousGuildName !== "" ||
+          state.guildBuildingLevels !== null ||
+          state.guildShrineLevels !== null ||
+          state.guildPointSummary !== null ||
+          state.guildWeekStartAt !== null;
+        if (changed) resetGuildState();
+        state.guildStatus = "none";
+        state.guildId = "";
+        state.guildName = "";
+        return { changed, switched: changed, status: "none", guildId: "", previousGuildId };
+      }
+      const nextId = String(next.guildId || "");
+      if (next.status !== "member" || !nextId) {
+        return { changed: false, switched: false, status: previousStatus, guildId: previousGuildId, previousGuildId };
+      }
+      const switched = previousStatus === "none" || (Boolean(previousGuildId) && previousGuildId !== nextId);
+      if (switched) resetGuildState();
+      const nextName =
+        typeof next.guildName === "string" && next.guildName ? next.guildName : switched ? "" : previousGuildName;
+      const changed =
+        switched || previousStatus !== "member" || previousGuildId !== nextId || nextName !== previousGuildName;
+      state.guildStatus = "member";
+      state.guildId = nextId;
+      state.guildName = nextName;
+      return { changed, switched, status: "member", guildId: nextId, previousGuildId };
+    }
 
     function setItemDetails(candidate) {
       if (!objectCollection(candidate)) return false;
@@ -97,7 +171,7 @@
     }
 
     function setGuildPointSummaryFrom(source) {
-      if (!source || typeof source !== "object") return false;
+      if (!source || typeof source !== "object" || state.guildStatus === "none") return false;
       const lifetimePoints = Number(source.lifetimeGuildPoints ?? source.lifetimePoints);
       const availablePoints = Number(source.guildPoints ?? source.availablePoints);
       if (
@@ -114,8 +188,17 @@
       if (!guildChanged && sourceWeekStartAt && state.guildWeekStartAt && sourceWeekStartAt < state.guildWeekStartAt)
         return false;
       if (guildChanged) {
-        currentWeekGuildPoints = undefined;
-        state.guildWeekStartAt = null;
+        resetGuildState();
+        if ("guildStatus" in state || "guildId" in state) {
+          state.guildStatus = "member";
+          state.guildId = guildId;
+          state.guildName =
+            typeof source.name === "string"
+              ? source.name
+              : typeof source.guildName === "string"
+                ? source.guildName
+                : "";
+        }
       }
       const weekChanged = setGuildWeekStartAtFrom(source);
       state.guildPointSummaryObservedAt = Date.now();
@@ -138,7 +221,7 @@
     }
 
     function setGuildWeekStartAtFrom(source) {
-      if (!source || typeof source !== "object") return false;
+      if (!source || typeof source !== "object" || state.guildStatus === "none") return false;
       const weekStartAt = guildWeekStartTimestamp(source.currentWeekStartAt);
       if (weekStartAt && state.guildWeekStartAt && weekStartAt < state.guildWeekStartAt) return false;
       // Only explicitly weekly fields identify trial progress. guildPoints is
@@ -196,39 +279,11 @@
     }
 
     function setGuildShrineLevelsFrom(source) {
-      return applyCandidates(
-        source,
-        [
-          "guildShrineMap",
-          "guildShrineDict",
-          "guildShrines",
-          "guildShrineLevelMap",
-          "guildShrineLevelDict",
-          "guildShrineLevels",
-          "guildBuildingMap",
-          "guildBuildingDict",
-          "guildBuildings",
-          "guildBuildingLevelMap",
-          "guildBuildingLevelDict",
-          "guildBuildingLevels"
-        ],
-        setGuildShrineLevels
-      );
+      return applyCandidates(source, GUILD_SHRINE_LEVEL_FIELDS, setGuildShrineLevels);
     }
 
     function setGuildShrineDetailsFrom(source) {
-      return applyCandidates(
-        source,
-        [
-          "guildShrineDetailMap",
-          "guildShrineDetailDict",
-          "guildShrineDetails",
-          "guildBuildingDetailMap",
-          "guildBuildingDetailDict",
-          "guildBuildingDetails"
-        ],
-        setGuildShrineDetails
-      );
+      return applyCandidates(source, GUILD_SHRINE_DETAIL_FIELDS, setGuildShrineDetails);
     }
 
     function setGuildBuildingLevelsFrom(source) {
@@ -253,20 +308,34 @@
     }
 
     function setGuildBuildingDetailsFrom(source) {
-      return applyCandidates(
-        source,
-        ["guildBuildingDetailMap", "guildBuildingDetailDict", "guildBuildingDetails"],
-        setGuildBuildingDetails
-      );
+      return applyCandidates(source, GUILD_BUILDING_DETAIL_FIELDS, setGuildBuildingDetails);
+    }
+
+    function replaceGuildShrineLevels(candidate) {
+      if (!objectCollection(candidate)) return false;
+      state.guildShrineLevels = mergeGuildShrineLevels(null, candidate);
+      return true;
+    }
+
+    function replaceGuildBuildingLevels(candidate, complete = false) {
+      if (!objectCollection(candidate)) return false;
+      state.guildBuildingLevels = mergeGuildShrineLevels(null, candidate);
+      if (complete) state.guildBuildingLevelsComplete = true;
+      return true;
     }
 
     return {
+      resetGuildState,
+      applyGuildPointSnapshot,
+      setGuildContext,
       setItemDetails,
       setGuildBuffDetails,
       setGuildBuffLevels,
       setGuildShrineLevels,
+      replaceGuildShrineLevels,
       setGuildShrineDetails,
       setGuildBuildingLevels,
+      replaceGuildBuildingLevels,
       setGuildBuildingDetails,
       setGuildPointSummaryFrom,
       setGuildWeekStartAtFrom,

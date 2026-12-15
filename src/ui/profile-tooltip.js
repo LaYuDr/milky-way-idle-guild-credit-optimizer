@@ -23,13 +23,49 @@
       if (hideTimer !== null) pageWindow.clearTimeout(hideTimer);
       hideTimer = null;
     }
+    function scheduleHide() {
+      cancelHide();
+      hideTimer = pageWindow.setTimeout(hide, 120);
+    }
     const listeners = [];
     const on = (node, type, handler, capture = false) => {
       node.addEventListener(type, handler, capture);
       listeners.push(() => node.removeEventListener(type, handler, capture));
     };
+    const observer = new pageWindow.MutationObserver(() => {
+      if (anchor && (!anchor.isConnected || !anchor.checkVisibility())) hide();
+    });
+    let activeListenersAttached = false;
+    const onKeydown = (event) => {
+      if (event.key === "Escape") hide();
+    };
+    const onScroll = (event) => {
+      if (!tooltip?.contains(event.target)) hide();
+    };
+    function attachActiveListeners() {
+      if (activeListenersAttached) return;
+      activeListenersAttached = true;
+      document.addEventListener("keydown", onKeydown, false);
+      document.addEventListener("scroll", onScroll, true);
+      pageWindow.addEventListener("resize", hide, false);
+      observer.observe(host.closest("#mwi-credit-optimizer") || host, {
+        attributes: true,
+        subtree: true,
+        childList: true,
+        attributeFilter: ["hidden", "open", "style", "class"]
+      });
+    }
+    function detachActiveListeners() {
+      if (!activeListenersAttached) return;
+      activeListenersAttached = false;
+      document.removeEventListener("keydown", onKeydown, false);
+      document.removeEventListener("scroll", onScroll, true);
+      pageWindow.removeEventListener("resize", hide, false);
+      observer.disconnect();
+    }
     function hide() {
       cancelHide();
+      detachActiveListeners();
       if (anchor) {
         anchor.removeAttribute("aria-describedby");
         if (originalTitle !== null) anchor.setAttribute("title", originalTitle);
@@ -86,6 +122,7 @@
         if (!anchor?.contains(event.relatedTarget)) hide();
       });
       tooltip.addEventListener("mouseenter", cancelHide);
+      attachActiveListeners();
       position();
     }
     on(host, "mouseover", (event) => show(event.target));
@@ -96,23 +133,11 @@
         !anchor.contains(event.relatedTarget) &&
         !tooltip?.contains(event.relatedTarget)
       )
-        hideTimer = pageWindow.setTimeout(hide, 120);
+        scheduleHide();
     });
     on(host, "focusout", (event) => {
       if (anchor?.contains(event.target)) hide();
     });
-    on(document, "keydown", (event) => {
-      if (event.key === "Escape") hide();
-    });
-    on(
-      document,
-      "scroll",
-      (event) => {
-        if (!tooltip?.contains(event.target)) hide();
-      },
-      true
-    );
-    on(pageWindow, "resize", hide);
     on(
       host,
       "toggle",
@@ -121,15 +146,6 @@
       },
       true
     );
-    const observer = new pageWindow.MutationObserver(() => {
-      if (anchor && (!anchor.isConnected || !anchor.checkVisibility())) hide();
-    });
-    observer.observe(host.closest("#mwi-credit-optimizer") || host, {
-      attributes: true,
-      subtree: true,
-      childList: true,
-      attributeFilter: ["hidden", "open", "style", "class"]
-    });
     function dispose() {
       hide();
       observer.disconnect();

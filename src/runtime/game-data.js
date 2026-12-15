@@ -36,12 +36,17 @@
       setCharacterItems,
       setGuildBuffLevelsFrom,
       setGuildShrineLevelsFrom,
+      replaceGuildShrineLevels,
       setGuildShrineDetailsFrom,
       setGuildBuildingLevelsFrom,
+      replaceGuildBuildingLevels,
       seedCompleteGuildBuildingLevelsFrom,
       setGuildBuildingDetailsFrom,
       setGuildPointSummaryFrom,
       setGuildWeekStartAtFrom,
+      setGuildContext,
+      resetGuildState,
+      onGuildContextChanged,
       persistLiveMarketData,
       scheduleMarketDataRefresh,
       scheduleInventoryDataRefresh,
@@ -74,20 +79,53 @@
     const valuesRefreshInterval = 60 * 60 * 1000;
     let initDataRaw = null;
     let initData = null;
+    let lastInitGuildScanRaw = null;
+    let lastInitGuildScanKey = "";
+    let lastInitGuildScanHadResult = false;
+    let lastBridgeRef = null;
+    let lastBridgeItemDetails = null;
+    let lastBridgeGuildBuffDetails = null;
+    let lastBridgeGuildBuffLevels = null;
+    let lastBridgeGuildShrineDetails = null;
+    let lastBridgeGuildBuildingDetails = null;
+    let lastBridgeGuildShrineLevels = null;
+    let lastBridgeGuildBuildingLevels = null;
+    let lastBridgeGuildBuildingLevelsComplete = false;
+    let lastBridgeGuildPointSummary = null;
+    let lastBridgeGuildWeekStartAt = undefined;
+    let lastBridgeGuildCurrentWeekPoints = undefined;
 
-    function scanGuildPointFields(rootValue, maxDepth = 8, maxScanned = 400) {
+    function isScannableObject(value) {
+      return Boolean(value && typeof value === "object" && !value.$$typeof && typeof value.nodeType !== "number");
+    }
+
+    function scanGuildPointFields(rootValue, maxDepth = 8, maxScanned = 400, sharedVisited = null) {
+      if (!isScannableObject(rootValue)) return false;
+      const visited = sharedVisited || new Set();
+      if (visited.has(rootValue)) return false;
       const pending = [{ value: rootValue, depth: 0 }];
-      const visited = new Set();
       let scanned = 0;
       let found = false;
       while (pending.length && scanned < maxScanned) {
         const { value, depth } = pending.pop();
-        if (!value || typeof value !== "object" || visited.has(value) || depth > maxDepth) continue;
+        if (!isScannableObject(value) || visited.has(value)) continue;
         visited.add(value);
         scanned += 1;
         found = setGuildPointSummaryFrom(value) || found;
         found = setGuildWeekStartAtFrom(value) || found;
-        for (const child of Object.values(value)) pending.push({ value: child, depth: depth + 1 });
+        if (depth >= maxDepth) continue;
+        if (Array.isArray(value)) {
+          for (let index = 0; index < value.length; index += 1) {
+            const child = value[index];
+            if (isScannableObject(child) && !visited.has(child)) pending.push({ value: child, depth: depth + 1 });
+          }
+        } else {
+          for (const key in value) {
+            if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+            const child = value[key];
+            if (isScannableObject(child) && !visited.has(child)) pending.push({ value: child, depth: depth + 1 });
+          }
+        }
       }
       return found;
     }
@@ -98,14 +136,26 @@
       return lz && typeof lz.decompressFromUTF16 === "function" ? lz.decompressFromUTF16(compressed) : null;
     }
 
+    function syncGuildContext(next) {
+      if (typeof setGuildContext !== "function") return { changed: false, switched: false };
+      const result = setGuildContext(next);
+      if (result.changed && typeof onGuildContextChanged === "function") onGuildContextChanged(result);
+      return result;
+    }
+
+    function guildIdFromObject(candidate) {
+      if (!candidate || typeof candidate !== "object") return "";
+      const raw = candidate.id ?? candidate.guildID ?? candidate.guildId;
+      return raw != null && String(raw) ? String(raw) : "";
+    }
+
     function hydrateLocalInitData() {
       if (
         state.itemDetails &&
         state.guildBuffDetails &&
         state.guildBuffLevels &&
-        state.guildShrineLevels &&
-        state.guildBuildingLevels &&
-        state.guildBuildingLevelsComplete === true &&
+        (state.guildStatus === "none" ||
+          (state.guildShrineLevels && state.guildBuildingLevels && state.guildBuildingLevelsComplete === true)) &&
         state.characterItems
       )
         return true;
@@ -124,15 +174,26 @@
         if (raw !== initDataRaw) {
           initDataRaw = raw;
           initData = null;
+          lastInitGuildScanRaw = null;
           // Some clients store plain JSON. Do not try to decompress that text.
-          try {
-            initData = JSON.parse(raw);
-          } catch (_) {
-            initData = JSON.parse(decompressFromUtf16(raw) || raw);
+          if (raw.trimStart().startsWith("{")) {
+            try {
+              initData = JSON.parse(raw);
+            } catch (_) {
+              const decompressed = decompressFromUtf16(raw);
+              initData = decompressed ? JSON.parse(decompressed) : null;
+            }
+          } else {
+            const decompressed = decompressFromUtf16(raw);
+            initData = decompressed ? JSON.parse(decompressed) : null;
           }
         }
         const data = initData;
         if (!data || typeof data !== "object") return false;
+        const initGuildId = guildIdFromObject(data.guild);
+        const allowGuildInstanceData =
+          state.guildStatus !== "none" &&
+          !(state.guildStatus === "member" && state.guildId && initGuildId && initGuildId !== state.guildId);
         // initClientData is a durable fallback and can outlive a game data update.
         // Never let it overwrite values already captured from the current session.
         const hasItems = !state.itemDetails && setItemDetails(data.itemDetailMap || data.itemDetailDict);
@@ -141,15 +202,30 @@
         const hasGuildBuffLevels =
           !state.guildBuffLevels && (setGuildBuffLevelsFrom(data) || setGuildBuffLevelsFrom(data.character));
         const hasGuildShrineLevels =
-          !state.guildShrineLevels && (setGuildShrineLevelsFrom(data) || setGuildShrineLevelsFrom(data.guild));
+          allowGuildInstanceData &&
+          !state.guildShrineLevels &&
+          (setGuildShrineLevelsFrom(data) || setGuildShrineLevelsFrom(data.guild));
         const hasGuildShrineDetails =
           !state.guildShrineDetails && (setGuildShrineDetailsFrom(data) || setGuildShrineDetailsFrom(data.guild));
-        const hasRootGuildBuildingLevels = seedCompleteGuildBuildingLevelsFrom(data);
-        const hasNestedGuildBuildingLevels = seedCompleteGuildBuildingLevelsFrom(data.guild);
+        const hasRootGuildBuildingLevels = allowGuildInstanceData && seedCompleteGuildBuildingLevelsFrom(data);
+        const hasNestedGuildBuildingLevels = allowGuildInstanceData && seedCompleteGuildBuildingLevelsFrom(data.guild);
         const hasGuildBuildingLevels = hasRootGuildBuildingLevels || hasNestedGuildBuildingLevels;
         const hasGuildBuildingDetails =
           !state.guildBuildingDetails && (setGuildBuildingDetailsFrom(data) || setGuildBuildingDetailsFrom(data.guild));
-        const hasGuildPointData = scanGuildPointFields(data);
+        let hasGuildPointData = false;
+        if (allowGuildInstanceData) {
+          const scanKey = `${state.guildStatus || ""}|${state.guildId || ""}`;
+          const alreadyScanned =
+            lastInitGuildScanRaw === raw &&
+            lastInitGuildScanKey === scanKey &&
+            (!lastInitGuildScanHadResult || Boolean(state.guildPointSummary));
+          if (!alreadyScanned) {
+            hasGuildPointData = scanGuildPointFields(data);
+            lastInitGuildScanRaw = raw;
+            lastInitGuildScanKey = scanKey;
+            lastInitGuildScanHadResult = hasGuildPointData;
+          }
+        }
         const hasCharacterItems =
           !state.characterItems && setCharacterItems(data.characterItems || (data.character && data.character.items));
         return (
@@ -174,13 +250,13 @@
         state.itemDetails &&
         state.guildBuffDetails &&
         state.guildBuffLevels &&
-        state.guildShrineLevels &&
-        state.guildBuildingLevels &&
+        (state.guildStatus === "none" || (state.guildShrineLevels && state.guildBuildingLevels)) &&
         state.characterItems
       )
         return true;
       const roots = [document.getElementById("root"), document.body].filter(Boolean);
       const visited = new Set();
+      const guildPointVisited = new Set();
       const stack = [];
       for (const root of roots) {
         for (const key of Object.keys(root)) {
@@ -203,32 +279,63 @@
         if (Number.isSafeInteger(stateValue?.character?.id) && stateValue.character.id > 0) {
           if (state.planningCharacterId && state.planningCharacterId !== stateValue.character.id) {
             state.guildBuffLevels = null;
-            state.guildShrineLevels = null;
-            state.guildBuildingLevels = null;
+            if (typeof resetGuildState === "function") resetGuildState();
+            else {
+              state.guildShrineLevels = null;
+              state.guildBuildingLevels = null;
+              state.guildBuildingLevelsComplete = false;
+              state.guildPointSummary = null;
+              state.guildWeekStartAt = null;
+            }
+            if ("guildStatus" in state) state.guildStatus = "unknown";
+            if ("guildId" in state) state.guildId = "";
+            if ("guildName" in state) state.guildName = "";
             state.characterItems = null;
           }
           state.planningCharacterId = stateValue.character.id;
+          if (Object.hasOwn(stateValue, "guild")) {
+            if (stateValue.guild == null) {
+              const ctx = syncGuildContext({ status: "none" });
+              if (ctx.changed) found = true;
+            } else {
+              const reactGuildId = guildIdFromObject(stateValue.guild);
+              if (reactGuildId) {
+                const ctx = syncGuildContext({
+                  status: "member",
+                  guildId: reactGuildId,
+                  guildName: typeof stateValue.guild.name === "string" ? stateValue.guild.name : ""
+                });
+                if (ctx.changed) found = true;
+              }
+            }
+          }
         }
-        const candidates = [fiber.memoizedProps, fiber.pendingProps, stateValue, fiber.memoizedState];
+        const candidates =
+          fiber.pendingProps === fiber.memoizedProps
+            ? [fiber.memoizedProps, stateValue, fiber.memoizedState]
+            : [fiber.memoizedProps, fiber.pendingProps, stateValue, fiber.memoizedState];
         for (const candidate of candidates) {
           if (!candidate || typeof candidate !== "object") continue;
           found = setItemDetails(candidate.itemDetailMap || candidate.itemDetailDict) || found;
           found = setGuildBuffDetails(candidate.guildBuffDetailMap || candidate.guildBuffDetailDict) || found;
           found = setGuildBuffLevelsFrom(candidate) || found;
-          found = setGuildShrineLevelsFrom(candidate) || found;
           found = setGuildShrineDetailsFrom(candidate) || found;
-          found = setGuildBuildingLevelsFrom(candidate) || found;
           found = setGuildBuildingDetailsFrom(candidate) || found;
-          found = scanGuildPointFields(candidate, 2, 40) || found;
+          if (state.guildStatus !== "none") {
+            found = setGuildShrineLevelsFrom(candidate) || found;
+            found = setGuildBuildingLevelsFrom(candidate) || found;
+            found = scanGuildPointFields(candidate, 2, 40, guildPointVisited) || found;
+          }
           found = setCharacterItems(candidate.characterItems) || found;
           if (
             state.itemDetails &&
             state.guildBuffDetails &&
             state.guildBuffLevels &&
-            state.guildShrineLevels &&
-            state.guildBuildingLevels &&
-            state.guildPointSummary &&
-            state.guildWeekStartAt &&
+            (state.guildStatus === "none" ||
+              (state.guildShrineLevels &&
+                state.guildBuildingLevels &&
+                state.guildPointSummary &&
+                state.guildWeekStartAt)) &&
             state.characterItems &&
             (!force || state.planningCharacterId)
           )
@@ -306,18 +413,128 @@
       bridge.onCharacterItemsUpdated = hydrateBridgeData;
       bridge.onGuildBuffLevelsUpdated = hydrateBridgeData;
       bridge.onGuildPointSummaryUpdated = hydrateBridgeData;
-      setItemDetails(bridge.itemDetails);
-      setGuildBuffDetails(bridge.guildBuffDetails);
-      setGuildBuffLevelsFrom(bridge);
-      setGuildShrineLevelsFrom(bridge);
-      setGuildShrineDetailsFrom(bridge);
-      setGuildBuildingLevelsFrom(bridge);
-      setGuildBuildingDetailsFrom(bridge);
-      setGuildPointSummaryFrom(bridge.guildPointSummary);
-      setGuildWeekStartAtFrom({
-        currentWeekStartAt: bridge.guildWeekStartAt,
-        currentWeekGuildPoints: bridge.guildCurrentWeekPoints
-      });
+      bridge.onGuildContextUpdated = hydrateBridgeData;
+      let guildContextChanged = false;
+      if (bridge.guildStatus === "none") {
+        guildContextChanged = syncGuildContext({ status: "none" }).changed;
+      } else if (bridge.guildStatus === "member" && bridge.guildId) {
+        guildContextChanged = syncGuildContext({
+          status: "member",
+          guildId: bridge.guildId,
+          guildName: bridge.guildName || ""
+        }).changed;
+      } else if (bridge.trialHistoryContext && Object.hasOwn(bridge.trialHistoryContext, "guild")) {
+        const trialGuild = bridge.trialHistoryContext.guild;
+        if (trialGuild == null) {
+          guildContextChanged = syncGuildContext({ status: "none" }).changed;
+        } else if (guildIdFromObject(trialGuild)) {
+          guildContextChanged = syncGuildContext({
+            status: "member",
+            guildId: guildIdFromObject(trialGuild),
+            guildName: typeof trialGuild.name === "string" ? trialGuild.name : ""
+          }).changed;
+        }
+      }
+      if (bridge !== lastBridgeRef || guildContextChanged) {
+        lastBridgeRef = bridge;
+        lastBridgeItemDetails = null;
+        lastBridgeGuildBuffDetails = null;
+        lastBridgeGuildBuffLevels = null;
+        lastBridgeGuildShrineDetails = null;
+        lastBridgeGuildBuildingDetails = null;
+        lastBridgeGuildShrineLevels = null;
+        lastBridgeGuildBuildingLevels = null;
+        lastBridgeGuildBuildingLevelsComplete = false;
+        lastBridgeGuildPointSummary = null;
+        lastBridgeGuildWeekStartAt = undefined;
+        lastBridgeGuildCurrentWeekPoints = undefined;
+      }
+      if (bridge.itemDetails && (bridge.itemDetails !== lastBridgeItemDetails || !state.itemDetails)) {
+        if (setItemDetails(bridge.itemDetails)) lastBridgeItemDetails = bridge.itemDetails;
+      }
+      if (
+        bridge.guildBuffDetails &&
+        (bridge.guildBuffDetails !== lastBridgeGuildBuffDetails || !state.guildBuffDetails)
+      ) {
+        if (setGuildBuffDetails(bridge.guildBuffDetails)) lastBridgeGuildBuffDetails = bridge.guildBuffDetails;
+      }
+      if (bridge.guildBuffLevels !== lastBridgeGuildBuffLevels || !state.guildBuffLevels) {
+        if (setGuildBuffLevelsFrom(bridge)) lastBridgeGuildBuffLevels = bridge.guildBuffLevels;
+      }
+      if (
+        bridge.guildShrineDetails &&
+        (bridge.guildShrineDetails !== lastBridgeGuildShrineDetails || !state.guildShrineDetails)
+      ) {
+        if (setGuildShrineDetailsFrom(bridge)) lastBridgeGuildShrineDetails = bridge.guildShrineDetails;
+      }
+      if (
+        bridge.guildBuildingDetails &&
+        (bridge.guildBuildingDetails !== lastBridgeGuildBuildingDetails || !state.guildBuildingDetails)
+      ) {
+        if (setGuildBuildingDetailsFrom(bridge)) lastBridgeGuildBuildingDetails = bridge.guildBuildingDetails;
+      }
+      if (state.guildStatus !== "none") {
+        if (
+          bridge.guildShrineLevels !== lastBridgeGuildShrineLevels ||
+          bridge.guildBuildingLevelsComplete !== lastBridgeGuildBuildingLevelsComplete ||
+          !state.guildShrineLevels
+        ) {
+          if (
+            bridge.guildBuildingLevelsComplete === true &&
+            typeof replaceGuildShrineLevels === "function" &&
+            bridge.guildShrineLevels
+          ) {
+            if (replaceGuildShrineLevels(bridge.guildShrineLevels))
+              lastBridgeGuildShrineLevels = bridge.guildShrineLevels;
+          } else if (setGuildShrineLevelsFrom(bridge)) {
+            lastBridgeGuildShrineLevels = bridge.guildShrineLevels;
+          }
+        }
+        if (
+          bridge.guildBuildingLevels !== lastBridgeGuildBuildingLevels ||
+          bridge.guildBuildingLevelsComplete !== lastBridgeGuildBuildingLevelsComplete ||
+          !state.guildBuildingLevels
+        ) {
+          if (
+            bridge.guildBuildingLevelsComplete === true &&
+            typeof replaceGuildBuildingLevels === "function" &&
+            bridge.guildBuildingLevels
+          ) {
+            if (replaceGuildBuildingLevels(bridge.guildBuildingLevels, true))
+              lastBridgeGuildBuildingLevels = bridge.guildBuildingLevels;
+          } else if (setGuildBuildingLevelsFrom(bridge)) {
+            lastBridgeGuildBuildingLevels = bridge.guildBuildingLevels;
+          }
+        }
+        lastBridgeGuildBuildingLevelsComplete = bridge.guildBuildingLevelsComplete === true;
+        if (
+          bridge.guildPointSummary &&
+          (bridge.guildPointSummary !== lastBridgeGuildPointSummary || !state.guildPointSummary)
+        ) {
+          setGuildPointSummaryFrom(bridge.guildPointSummary);
+          lastBridgeGuildPointSummary = bridge.guildPointSummary;
+        }
+        if (
+          bridge.guildWeekStartAt !== lastBridgeGuildWeekStartAt ||
+          bridge.guildCurrentWeekPoints !== lastBridgeGuildCurrentWeekPoints
+        ) {
+          setGuildWeekStartAtFrom({
+            currentWeekStartAt: bridge.guildWeekStartAt,
+            currentWeekGuildPoints: bridge.guildCurrentWeekPoints
+          });
+          lastBridgeGuildWeekStartAt = bridge.guildWeekStartAt;
+          lastBridgeGuildCurrentWeekPoints = bridge.guildCurrentWeekPoints;
+        }
+      }
+      const guildContextRevision = Number(bridge.guildContextRevision);
+      if (
+        (Number.isSafeInteger(guildContextRevision) &&
+          guildContextRevision > (state.guildContextBridgeRevision || 0)) ||
+        guildContextChanged
+      ) {
+        if (Number.isSafeInteger(guildContextRevision)) state.guildContextBridgeRevision = guildContextRevision;
+        scheduleGuildDataRefresh();
+      }
       const characterItemsRevision = Number(bridge.characterItemsRevision);
       if (Number.isSafeInteger(characterItemsRevision)) {
         if (characterItemsRevision > state.characterItemsBridgeRevision) {
@@ -347,11 +564,26 @@
       }
       const bridgeRevision = Number(bridge.marketOrderBookRevision);
       if (Number.isSafeInteger(bridgeRevision) && bridgeRevision > state.marketBridgeRevision) {
-        const records = Object.values(bridge.marketOrderBooks || {})
-          .filter((record) => record && Number(record.revision) > state.marketBridgeRevision)
-          .sort((left, right) => Number(left.revision) - Number(right.revision));
-        for (const record of records) {
-          marketChanged = rememberLiveMarketUpdate(record.update, record.receivedAt) || marketChanged;
+        const books = bridge.marketOrderBooks || {};
+        const lastHrid = bridge.diagnostics && bridge.diagnostics.lastMarketItemHrid;
+        const fastRecord =
+          bridgeRevision === state.marketBridgeRevision + 1 &&
+          bridgeRevision < Number.MAX_SAFE_INTEGER &&
+          lastHrid &&
+          books[lastHrid];
+        if (fastRecord && Number(fastRecord.revision) === bridgeRevision) {
+          marketChanged = rememberLiveMarketUpdate(fastRecord.update, fastRecord.receivedAt) || marketChanged;
+        } else {
+          const records = [];
+          for (const key in books) {
+            if (!Object.prototype.hasOwnProperty.call(books, key)) continue;
+            const record = books[key];
+            if (record && Number(record.revision) > state.marketBridgeRevision) records.push(record);
+          }
+          if (records.length > 1) records.sort((left, right) => Number(left.revision) - Number(right.revision));
+          for (const record of records) {
+            marketChanged = rememberLiveMarketUpdate(record.update, record.receivedAt) || marketChanged;
+          }
         }
         state.marketBridgeRevision = bridgeRevision;
       }
@@ -558,7 +790,8 @@
       state.snapshot = snapshot;
       state.snapshotTimestamp = nextTimestamp || state.snapshotTimestamp;
       state.snapshotFetchedAt = requestedAt;
-      if (typeof persistMarketSnapshot === "function") persistMarketSnapshot(snapshot, requestedAt);
+      if (typeof persistMarketSnapshot === "function")
+        persistMarketSnapshot(snapshot, requestedAt, { sanitized: true });
       clearMarketSnapshotCandidate();
       return state.snapshot;
     }

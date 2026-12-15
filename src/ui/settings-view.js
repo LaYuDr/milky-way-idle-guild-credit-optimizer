@@ -1,10 +1,11 @@
 (function (root, factory) {
   const api = factory(
-    typeof module !== "undefined" && module.exports ? require("./shrine-effects.js") : root.MwiGuildShrineEffects
+    typeof module !== "undefined" && module.exports ? require("./shrine-effects.js") : root.MwiGuildShrineEffects,
+    typeof module !== "undefined" && module.exports ? require("./dom.js") : root.MwiGuildCreditDom
   );
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.MwiGuildCreditSettingsView = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function (effectApi) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (effectApi, domApi) {
   "use strict";
 
   const HELP_SECTIONS = [
@@ -170,17 +171,10 @@
 
     function renderHelp() {
       const sections = HELP_SECTIONS.map(([title, topics]) => {
-        const body = topics
-          .map(
-            ([heading, keys]) =>
-              `<div><dt>${escapeHtml(t(heading))}</dt><dd>${keys
-                .flatMap((key) => t(key).split("\n"))
-                .filter(Boolean)
-                .map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`)
-                .join("")}</dd></div>`
-          )
-          .join("");
-        return `<details class="mwi-context-help" data-settings-help-topic="${title}"${state.openHelpTopics?.includes(title) ? " open" : ""}><summary class="mwi-help-toggle" id="mwi-help-${title}">${escapeHtml(t(title))}</summary><dl class="mwi-help-sections">${body}</dl></details>`;
+        const body = domApi.renderHelpSections(
+          topics.map(([heading, keys]) => [t(heading), keys.map((key) => t(key)).join("\n")])
+        );
+        return `<details class="mwi-context-help" data-settings-help-topic="${title}"${state.openHelpTopics?.includes(title) ? " open" : ""}><summary class="mwi-help-toggle" id="mwi-help-${title}">${escapeHtml(t(title))}</summary>${body}</details>`;
       }).join("");
       return `<section class="mwi-settings-block mwi-settings-help" data-role="settings-help" aria-labelledby="mwi-settings-help-heading"><div class="mwi-settings-block-heading"><h4 id="mwi-settings-help-heading">${escapeHtml(t("settingsHelp"))}</h4></div>${sections}</section>`;
     }
@@ -188,7 +182,7 @@
     function renderSettingsContent(snapshot) {
       return `<section class="mwi-settings-block" aria-labelledby="mwi-settings-autofill-heading"><div class="mwi-settings-block-heading"><h4 id="mwi-settings-autofill-heading">${escapeHtml(t("shrineAutofillRange"))}</h4></div>${renderShrineAutofillSettings(snapshot)}</section>
       <section class="mwi-settings-block" aria-labelledby="mwi-settings-interface-heading"><div class="mwi-settings-block-heading"><h4 id="mwi-settings-interface-heading">${escapeHtml(t("interfaceVisibility"))}</h4></div>
-      <form class="mwi-settings-name" data-role="settings-sidebar-name-form"><label for="mwi-settings-sidebar-name">${escapeHtml(t("sidebarDisplayName"))}</label><div class="mwi-settings-name-controls"><input id="mwi-settings-sidebar-name" data-role="settings-sidebar-name" type="text" value="${escapeHtml(state.sidebarDisplayName || "")}" placeholder="${escapeHtml(t("sidebarCredit"))}" autocomplete="off"><button id="mwi-settings-sidebar-name-save" type="submit">${escapeHtml(t("sidebarNameSave"))}</button><button id="mwi-settings-sidebar-name-reset" type="button">${escapeHtml(t("sidebarNameReset"))}</button></div></form>
+      <form class="mwi-settings-name" data-role="settings-sidebar-name-form"><label for="mwi-settings-sidebar-name">${escapeHtml(t("sidebarDisplayName"))}</label><div class="mwi-settings-name-controls"><input id="mwi-settings-sidebar-name" data-role="settings-sidebar-name" type="text" value="${escapeHtml(state.sidebarDisplayName || "")}" placeholder="${escapeHtml(t("sidebarCredit"))}" autocomplete="off"><button id="mwi-settings-sidebar-name-save" type="submit">${escapeHtml(t("sidebarNameSave"))}</button><button id="mwi-settings-sidebar-name-reset" data-role="settings-sidebar-name-reset" type="button">${escapeHtml(t("sidebarNameReset"))}</button></div></form>
       <label class="mwi-settings-switch"><span class="mwi-settings-switch-copy"><strong>${escapeHtml(t("showConstructionView"))}</strong></span><input id="mwi-settings-show-construction" class="mwi-settings-switch-input" data-role="settings-show-construction" type="checkbox" role="switch"></label>
       <label class="mwi-settings-switch"><span class="mwi-settings-switch-copy"><strong>${escapeHtml(t("showTrialHistoryView"))}</strong></span><input id="mwi-settings-show-trials" class="mwi-settings-switch-input" data-role="settings-show-trials" type="checkbox" role="switch"></label></section>${renderStorageTransfer()}${renderHelp()}`;
     }

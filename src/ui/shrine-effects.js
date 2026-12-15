@@ -4,66 +4,78 @@
   root.MwiGuildShrineEffects = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
-  function createFormatter({ core, t, ui }) {
-    const effectNameKeys = {
-      action_speed: "shrineEffectActionSpeed",
-      attack_speed: "shrineEffectAttackSpeed",
-      cast_speed: "shrineEffectCastSpeed",
-      efficiency: "shrineEffectEfficiency",
-      damage: "shrineEffectDamage",
-      essence_find: "shrineEffectEssenceFind",
-      max_hitpoints: "shrineEffectMaxHp",
-      max_manapoints: "shrineEffectMaxMp",
-      rare_find: "shrineEffectRareFind",
-      wisdom: "shrineEffectExperience",
-      skilling_experience: "shrineEffectExperience",
-      combat_experience: "shrineEffectExperience"
-    };
-    const flatPercentTypes = new Set([
-      "action_speed",
-      "cast_speed",
-      "efficiency",
-      "essence_find",
-      "rare_find",
-      "wisdom",
-      "skilling_experience",
-      "combat_experience",
-      "damage",
-      "critical_rate",
-      "critical_damage",
-      "physical_amplify",
-      "water_amplify",
-      "nature_amplify",
-      "fire_amplify",
-      "healing_amplify",
-      "life_steal",
-      "physical_thorns",
-      "elemental_thorns",
-      "retaliation",
-      "hp_regen",
-      "mp_regen",
-      "combat_drop_rate",
-      "combat_drop_quantity",
-      "gathering",
-      "task_action_speed",
-      "gourmet",
-      "processing",
-      "artisan",
-      "blessed"
-    ]);
+  const EFFECT_NAME_KEYS = {
+    action_speed: "shrineEffectActionSpeed",
+    attack_speed: "shrineEffectAttackSpeed",
+    cast_speed: "shrineEffectCastSpeed",
+    efficiency: "shrineEffectEfficiency",
+    damage: "shrineEffectDamage",
+    essence_find: "shrineEffectEssenceFind",
+    max_hitpoints: "shrineEffectMaxHp",
+    max_manapoints: "shrineEffectMaxMp",
+    rare_find: "shrineEffectRareFind",
+    wisdom: "shrineEffectExperience",
+    skilling_experience: "shrineEffectExperience",
+    combat_experience: "shrineEffectExperience"
+  };
+  const FLAT_PERCENT_TYPES = new Set([
+    "action_speed",
+    "cast_speed",
+    "efficiency",
+    "essence_find",
+    "rare_find",
+    "wisdom",
+    "skilling_experience",
+    "combat_experience",
+    "damage",
+    "critical_rate",
+    "critical_damage",
+    "physical_amplify",
+    "water_amplify",
+    "nature_amplify",
+    "fire_amplify",
+    "healing_amplify",
+    "life_steal",
+    "physical_thorns",
+    "elemental_thorns",
+    "retaliation",
+    "hp_regen",
+    "mp_regen",
+    "combat_drop_rate",
+    "combat_drop_quantity",
+    "gathering",
+    "task_action_speed",
+    "gourmet",
+    "processing",
+    "artisan",
+    "blessed"
+  ]);
+  const SHRINE_BUFF_PATTERN = /^\/guild_buffs\/(tempo|spirit|force|rarity|scholar)_(skilling|life|combat)$/;
+  const numberFormatCache = new Map();
 
-    function name(effect) {
-      const type = effect.typeHrid.split("/").pop();
-      return effectNameKeys[type] ? t(effectNameKeys[type]) : effect.typeHrid;
-    }
-    function value(effect, number) {
-      if (number === null || !Number.isFinite(number)) return "—";
-      const percent = effect.kind === "ratio" || flatPercentTypes.has(effect.typeHrid.split("/").pop());
-      return new Intl.NumberFormat(ui().locale, {
+  function getNumberFormatter(locale, percent) {
+    const key = `${locale}|${percent ? "p" : "d"}`;
+    let formatter = numberFormatCache.get(key);
+    if (!formatter) {
+      formatter = new Intl.NumberFormat(locale, {
         style: percent ? "percent" : "decimal",
         maximumFractionDigits: 3,
         signDisplay: "always"
-      }).format(number);
+      });
+      numberFormatCache.set(key, formatter);
+    }
+    return formatter;
+  }
+
+  function createFormatter({ core, t, ui }) {
+    function name(effect) {
+      const type = effect.typeHrid.split("/").pop();
+      return EFFECT_NAME_KEYS[type] ? t(EFFECT_NAME_KEYS[type]) : effect.typeHrid;
+    }
+    function value(effect, number) {
+      if (number === null || !Number.isFinite(number)) return "—";
+      const percent = effect.kind === "ratio" || FLAT_PERCENT_TYPES.has(effect.typeHrid.split("/").pop());
+      return getNumberFormatter(ui().locale, percent).format(number);
     }
     function perLevel(detail, separator = " · ") {
       const effects = core.guildBuffLevelEffects(detail);
@@ -96,7 +108,7 @@
         .join("\n");
     }
     function profileSummary(entries, hrid, level) {
-      const match = /^\/guild_buffs\/(tempo|spirit|force|rarity|scholar)_(skilling|life|combat)$/.exec(hrid || "");
+      const match = SHRINE_BUFF_PATTERN.exec(hrid || "");
       const exact = entries.find((entry) => entry.hrid === hrid);
       const entry =
         exact ||

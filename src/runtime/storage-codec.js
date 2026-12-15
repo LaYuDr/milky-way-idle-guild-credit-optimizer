@@ -35,14 +35,14 @@
     if (value === null || !value.startsWith(MARKER)) return value;
     if (!value.startsWith(PREFIX)) throw new Error("Unsupported compressed storage version");
     const lengthEnd = value.indexOf(":", PREFIX.length);
+    if (lengthEnd < 0) throw new Error("Invalid compressed storage header");
     const checksumEnd = value.indexOf(":", lengthEnd + 1);
+    if (checksumEnd < 0) throw new Error("Invalid compressed storage header");
     const lengthText = value.slice(PREFIX.length, lengthEnd);
     const length = Number(lengthText);
     const expectedChecksum = value.slice(lengthEnd + 1, checksumEnd);
     const data = value.slice(checksumEnd + 1);
     if (
-      lengthEnd < 0 ||
-      checksumEnd < 0 ||
       !/^[1-9][0-9]*$/.test(lengthText) ||
       !Number.isSafeInteger(length) ||
       length > MAX_LENGTH ||
@@ -76,11 +76,7 @@
   }
 
   function isRegenerableCacheKey(key) {
-    return (
-      key === "mwi-guild-credit-live-market-v1" ||
-      key === "mwi-guild-credit-marketplace-snapshot-v1" ||
-      key === "mwi-guild-credit-official-item-names-v1"
-    );
+    return LARGE_CACHE_KEYS.has(key);
   }
 
   const GENERATION_KEY = "mwi-guild-storage-generation-v1";
@@ -197,11 +193,14 @@
         remember(key, saved, text);
         return text;
       },
-      setItem(key, value) {
+      setItem(key, value, options) {
         const text = String(value);
-        const encoded = eligible(key)
-          ? encode(text, isRegenerableCacheKey(key) ? { trustedJson: true, verify: false } : undefined)
-          : text;
+        const encodeOptions = isRegenerableCacheKey(key)
+          ? { trustedJson: true, verify: false }
+          : options && options.trustedJson
+            ? { trustedJson: true }
+            : undefined;
+        const encoded = eligible(key) ? encode(text, encodeOptions) : text;
         // Propagate quota/access failures to the existing save/rollback handling.
         storage.setItem(key, encoded);
         remember(key, encoded, text);

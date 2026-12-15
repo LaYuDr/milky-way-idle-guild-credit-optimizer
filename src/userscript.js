@@ -106,6 +106,11 @@
     guildBuffDetails: null,
     guildBuffLevels: null,
     ...storageApi.guildPointStateFromSnapshot(savedBuildingPlannerState.guildPointSnapshot),
+    guildStatus: "unknown",
+    guildId: "",
+    guildName: "",
+    guildContextBridgeRevision: 0,
+    loadedPlannerGuildId: pluginStorage.savedGuildBuildingPlannerGuildId(),
     guildPointSummaryBridgeRevision: 0,
     ...savedBuildingPlannerState.guildPointSettings,
     guildShrineLevels: null,
@@ -189,13 +194,18 @@
   const gameState = gameStateApi.createGameStateAdapter(state);
   const { guildShrineLevelRecordKey } = gameStateApi;
   const {
+    resetGuildState,
+    applyGuildPointSnapshot,
+    setGuildContext,
     setItemDetails,
     setGuildBuffDetails,
     setCharacterItems,
     setGuildBuffLevelsFrom,
     setGuildShrineLevelsFrom,
+    replaceGuildShrineLevels,
     setGuildShrineDetailsFrom,
     setGuildBuildingLevelsFrom,
+    replaceGuildBuildingLevels,
     seedCompleteGuildBuildingLevelsFrom,
     setGuildBuildingDetailsFrom,
     setGuildPointSummaryFrom,
@@ -247,11 +257,14 @@
   });
   const guildDataRefreshTask = schedulerApi.createDebouncedTask({
     task: () => {
-      constructionView.syncGuildPointHistory();
-      persistGuildBuildingPlannerState();
+      if (state.guildStatus !== "none") {
+        constructionView.syncGuildPointHistory();
+        persistGuildBuildingPlannerState();
+      }
       if (isPanelVisible()) {
         if (state.panel.dataset.activeView === "upgrade") refreshGuildUpgrade(state.panel);
         else if (state.panel.dataset.activeView === "construction") refreshGuildConstruction(state.panel);
+        else if (state.panel.dataset.activeView === "trials") refreshTrialHistory(state.panel);
         else scheduleShrineGuide();
         if (state.settingsOpen) refreshSettings(state.panel);
       } else {
@@ -297,8 +310,17 @@
     pluginStorage.persistPriceReference(reference);
   }
 
+  const CREDIT_TYPE_SET = new Set(CREDIT_TYPES.map(([hrid]) => hrid));
+  let cachedUiLocale = null;
+  let cachedUiLocalizer = null;
+
   function ui() {
-    return localizationApi.createLocalizer(currentGameLocale());
+    const locale = currentGameLocale();
+    if (locale !== cachedUiLocale || !cachedUiLocalizer) {
+      cachedUiLocale = locale;
+      cachedUiLocalizer = localizationApi.createLocalizer(locale);
+    }
+    return cachedUiLocalizer;
   }
   function t(key, values) {
     return ui().t(key, values);
@@ -330,13 +352,17 @@
     if (detected) return detected;
     const candidates = [];
     try {
-      candidates.push(
+      const i18nCandidates = [
         pageWindow.i18next && pageWindow.i18next.resolvedLanguage,
         pageWindow.i18next && pageWindow.i18next.language,
         pageWindow.i18n && pageWindow.i18n.resolvedLanguage,
-        pageWindow.i18n && pageWindow.i18n.language,
-        pageWindow.localStorage && pageWindow.localStorage.getItem("i18nextLng")
-      );
+        pageWindow.i18n && pageWindow.i18n.language
+      ];
+      for (const candidate of i18nCandidates) {
+        const supported = localizationApi.supportedLocale(candidate);
+        if (supported) return supported;
+      }
+      candidates.push(pageWindow.localStorage && pageWindow.localStorage.getItem("i18nextLng"));
     } catch (_) {}
     candidates.push(document.documentElement.lang);
     return localizationApi.resolveLocaleCandidates(candidates, "zh-CN");
@@ -362,6 +388,55 @@
     });
   }
 
+  let constructionView = null;
+
+  function handleGuildContextChanged(change) {
+    if (!change || !change.changed) return;
+    if (change.status === "none") {
+      pluginStorage.archivePrimaryGuildBuildingPlanner(change.previousGuildId || state.loadedPlannerGuildId);
+      if (constructionView) {
+        constructionView.applyGuildPlannerState({
+          plans: [],
+          manualGuildPoints: null,
+          guildPointSettings: {
+            guildPointForecastStartAt: configApi.GUILD_TRIAL_FIRST_START_AT,
+            guildPointPlanningWeeks: 0
+          },
+          category: "all",
+          search: "",
+          constructionUi: storageApi.normalizeConstructionUi(null),
+          guildPointHistory: storageApi.normalizeGuildPointHistory(null),
+          guildPointSnapshot: null
+        });
+      }
+      state.loadedPlannerGuildId = "";
+      return;
+    }
+    if (change.status === "member" && change.guildId) {
+      if (state.loadedPlannerGuildId !== change.guildId) {
+        if (state.loadedPlannerGuildId) {
+          pluginStorage.archivePrimaryGuildBuildingPlanner(state.loadedPlannerGuildId);
+        }
+        const loaded = pluginStorage.loadSavedGuildBuildingPlannerState(change.guildId);
+        if (constructionView) constructionView.applyGuildPlannerState(loaded);
+        if (
+          !state.guildPointSummary &&
+          loaded.guildPointSnapshot &&
+          (!loaded.guildPointSnapshot.guildId || loaded.guildPointSnapshot.guildId === change.guildId)
+        ) {
+          applyGuildPointSnapshot(storageApi.guildPointStateFromSnapshot(loaded.guildPointSnapshot));
+        }
+        state.loadedPlannerGuildId = change.guildId;
+      } else if (
+        state.guildPointSummaryCached &&
+        state.guildPointSummary?.guildId &&
+        state.guildPointSummary.guildId !== change.guildId
+      ) {
+        applyGuildPointSnapshot(storageApi.guildPointStateFromSnapshot(null));
+      }
+    }
+  }
+
   // The game persists initClientData with LZString.compressToUTF16. Reading it
   // avoids depending on the timing of the one-time WebSocket initialization.
   const gameData = gameDataApi.createGameData({
@@ -370,13 +445,18 @@
     document,
     marketDataApi,
     core,
+    resetGuildState,
+    setGuildContext,
+    onGuildContextChanged: handleGuildContextChanged,
     setItemDetails,
     setGuildBuffDetails,
     setCharacterItems,
     setGuildBuffLevelsFrom,
     setGuildShrineLevelsFrom,
+    replaceGuildShrineLevels,
     setGuildShrineDetailsFrom,
     setGuildBuildingLevelsFrom,
+    replaceGuildBuildingLevels,
     seedCompleteGuildBuildingLevelsFrom,
     setGuildBuildingDetailsFrom,
     setGuildPointSummaryFrom,
@@ -420,14 +500,14 @@
     const icon = href
       ? `<svg class="mwi-item-icon" role="img" aria-label="${escapeHtml(label)}"><use href="${escapeHtml(href)}"></use></svg>`
       : '<span class="mwi-item-icon mwi-item-icon-fallback" aria-hidden="true"></span>';
-    if (!CREDIT_TYPES.some(([hrid]) => hrid === itemHrid)) return icon;
+    if (!CREDIT_TYPE_SET.has(itemHrid)) return icon;
     const action = t("openGuildCreditExchange", { credit: label });
     return `<button class="mwi-credit-icon-link" data-role="guild-credit-link" data-credit-hrid="${escapeHtml(itemHrid)}" type="button" title="${escapeHtml(action)}" aria-label="${escapeHtml(action)}">${icon}</button>`;
   }
 
   let guildCreditNavigationRequest = 0;
   async function openGuildCreditExchange(itemHrid) {
-    if (!CREDIT_TYPES.some(([hrid]) => hrid === itemHrid)) return;
+    if (!CREDIT_TYPE_SET.has(itemHrid)) return;
     const request = ++guildCreditNavigationRequest;
     const status = state.panel?.querySelector('[data-role="credit-navigation-status"]');
     if (status) status.hidden = true;
@@ -488,7 +568,7 @@
   }
 
   function marketItemIconMarkup(itemHrid, label, className = "", purchaseQuantity = null) {
-    if (CREDIT_TYPES.some(([hrid]) => hrid === itemHrid)) return iconMarkup(itemHrid, label);
+    if (CREDIT_TYPE_SET.has(itemHrid)) return iconMarkup(itemHrid, label);
     const marketLabel = t("marketItem", { item: label });
     return `<button class="mwi-market-item-link ${escapeHtml(className)}" data-role="market-item-link" data-item-hrid="${escapeHtml(itemHrid)}" data-item-name="${escapeHtml(label)}" data-purchase-quantity="${Number.isSafeInteger(purchaseQuantity) && purchaseQuantity > 0 ? purchaseQuantity : ""}" type="button" title="${escapeHtml(marketLabel)}" aria-label="${escapeHtml(marketLabel)}">${iconMarkup(itemHrid, label)}</button>`;
   }
@@ -504,7 +584,16 @@
     );
   }
 
+  let marketplaceFallbackTimer = null;
+  function cancelMarketplaceFallback() {
+    if (marketplaceFallbackTimer !== null) {
+      window.clearTimeout(marketplaceFallbackTimer);
+      marketplaceFallbackTimer = null;
+    }
+  }
+
   function openMarketplaceFallback(itemHrid, itemName) {
+    cancelMarketplaceFallback();
     const searchText = resolveItemName(itemHrid, itemName);
     const navigate = Array.from(document.querySelectorAll("button,[role='button'],a,div")).find((element) => {
       if (element.closest("#mwi-credit-optimizer")) return false;
@@ -513,9 +602,10 @@
     if (navigate) navigate.click();
     let attempts = 0;
     const search = () => {
+      marketplaceFallbackTimer = null;
       const input = marketplaceSearchInput();
       if (!input && attempts++ < 20) {
-        window.setTimeout(search, 80);
+        marketplaceFallbackTimer = window.setTimeout(search, 80);
         return;
       }
       if (!input) return;
@@ -526,10 +616,11 @@
       input.dispatchEvent(new Event("change", { bubbles: true }));
       input.focus();
     };
-    window.setTimeout(search, navigate ? 80 : 0);
+    marketplaceFallbackTimer = window.setTimeout(search, navigate ? 80 : 0);
   }
 
   function openMarketplaceForItem(itemHrid, itemName, purchaseQuantity) {
+    cancelMarketplaceFallback();
     const bridge = window.__mwiGuildCreditBridge;
     bridge?.cancelPurchasePrefill?.();
     try {
@@ -551,12 +642,21 @@
     return ui().number(value, digits);
   }
 
+  let cachedPluginUpdatePromise = null;
   async function checkPluginUpdate(panel) {
     const status = panel.querySelector('[data-role="version-status"]');
     if (!status) return;
-    status.textContent = t("updateChecking", { current: PLUGIN_VERSION });
-    try {
-      const { latestVersion, installUrl } = await updateChecker.latestRelease();
+    if (!cachedPluginUpdatePromise) {
+      status.textContent = t("updateChecking", { current: PLUGIN_VERSION });
+      cachedPluginUpdatePromise = updateChecker.latestRelease().then(
+        (release) => ({ ok: true, release }),
+        () => ({ ok: false })
+      );
+    }
+    const result = await cachedPluginUpdatePromise;
+    if (!status.isConnected) return;
+    if (result.ok) {
+      const { latestVersion, installUrl } = result.release;
       if (core.compareVersions(PLUGIN_VERSION, latestVersion) < 0) {
         status.classList.add("mwi-update-available");
         status.replaceChildren(t("updateAvailable", { current: PLUGIN_VERSION, latest: latestVersion }));
@@ -571,7 +671,7 @@
         status.classList.remove("mwi-update-available");
         status.textContent = t("updateLatest", { current: PLUGIN_VERSION, latest: latestVersion });
       }
-    } catch (_) {
+    } else {
       status.classList.remove("mwi-update-available");
       status.textContent = t("updateUnavailable", { current: PLUGIN_VERSION });
     }
@@ -639,6 +739,7 @@
       core,
       capture: upgradeView.captureUpgradePlanning,
       owner: () => state.planningCharacterId,
+      guildId: () => (state.guildStatus === "none" ? "__none__" : String(state.guildId || "")),
       hostname: pageWindow.location.hostname,
       version: PLUGIN_VERSION
     });
@@ -672,7 +773,7 @@
     updateRenderedMarkup
   });
   const { renderSettingsMarkup, refreshSettings } = settingsView;
-  const constructionView = constructionViewApi.createConstructionView({
+  constructionView = constructionViewApi.createConstructionView({
     getTrialPointEstimate: () => trialHistoryView.estimateCurrentTrialPoints(),
     getTrialContext: () => window.__mwiGuildCreditBridge?.trialHistoryContext,
     state,
@@ -929,6 +1030,7 @@
   }
 
   function exchangeModalInteractionHandler(event) {
+    if (!state.exchangeAdvisorObservedModal) return;
     const target = event.target && (event.target.nodeType === 1 ? event.target : event.target.parentElement);
     if (target && target.closest && target.closest('[class*="GuildPanel_exchangeModalContent"]'))
       scheduleGuildExchangeAdvisor();
@@ -944,6 +1046,7 @@
     if (event?.persisted) return;
     window.removeEventListener("pagehide", disposeRuntime);
     document.removeEventListener("visibilitychange", flushMarketStorage);
+    cancelMarketplaceFallback();
     marketStorageTask.dispose();
     storageTransferView.dispose();
     disposeUpgradePlanning?.();
@@ -952,6 +1055,7 @@
     disposeConstructionView();
     guildTokenBudgetRefreshTask.dispose();
     marketDataRefreshTask.dispose();
+    window.__mwiGuildCreditBridge?.dispose?.();
     window.__mwiGuildCreditBridge?.cancelPurchasePrefill?.();
     window.__mwiGuildCreditBridge?.cancelGuildCreditNavigation?.();
     guildCreditNavigationRequest += 1;

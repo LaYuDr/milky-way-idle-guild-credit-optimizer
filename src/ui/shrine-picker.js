@@ -48,15 +48,19 @@
         const group = option.parentElement.tagName === "OPTGROUP" ? option.parentElement : null;
         if (group !== previousGroup) {
           previousGroup = group;
-          groupNode = doc.createElement("div");
-          groupNode.setAttribute("role", "group");
-          const heading = doc.createElement("div");
-          heading.className = "mwi-shrine-picker-group";
-          heading.id = `${popup.id}-group-${index}`;
-          heading.textContent = group.label;
-          groupNode.setAttribute("aria-labelledby", heading.id);
-          groupNode.append(heading);
-          popup.append(groupNode);
+          if (group) {
+            groupNode = doc.createElement("div");
+            groupNode.setAttribute("role", "group");
+            const heading = doc.createElement("div");
+            heading.className = "mwi-shrine-picker-group";
+            heading.id = `${popup.id}-group-${index}`;
+            heading.textContent = group.label;
+            groupNode.setAttribute("aria-labelledby", heading.id);
+            groupNode.append(heading);
+            popup.append(groupNode);
+          } else {
+            groupNode = popup;
+          }
         }
         const item = doc.createElement("div");
         const details = describe(select, option);
@@ -91,7 +95,7 @@
       let typed = "";
       let typedAt = 0;
       function activate(item) {
-        if (!item || !enabled.includes(item)) return;
+        if (!item || items[activeIndex] === item || !enabled.includes(item)) return;
         items[activeIndex]?.removeAttribute("data-active");
         activeIndex = items.indexOf(item);
         item.dataset.active = "true";
@@ -199,7 +203,12 @@
         { ...events, capture: true, passive: true }
       );
       win.addEventListener("resize", position, { ...events, passive: true });
-      observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden"] });
+      observer.observe(host.closest("#mwi-credit-optimizer") || doc.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["hidden"]
+      });
     }
 
     function capture() {

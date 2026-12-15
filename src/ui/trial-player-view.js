@@ -120,20 +120,40 @@
     };
   }
 
+  const CHARACTER_NAME_CLASS_PATTERN = /\.(CharacterName_([A-Za-z0-9_]+?)__[A-Za-z0-9_-]+)/g;
+  const CHAT_ICON_HRID_PATTERN = /^\/chat_icons\/[a-z0-9_]+$/;
+  const NAME_COLOR_HRID_PATTERN = /^\/name_colors\/[a-z0-9_]+$/;
+  const ACTION_TYPE_PATTERN = /^\/action_types\/([a-z_]+)$/;
+  const rankingCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const sheetClassCache = new WeakMap();
+  const rawProfileJsonCache = new WeakMap();
+
   // Resolve CSS-module hashes from the loaded game stylesheet, so custom
   // gradients, shadows and pseudo-elements keep the game's own implementation.
   function nativeNameClasses(document) {
     const classes = new Map();
-    const visit = (rules) => {
+    const visit = (rules, target) => {
       for (const rule of rules || []) {
-        for (const match of (rule.selectorText || "").matchAll(/\.(CharacterName_([A-Za-z0-9_]+?)__[A-Za-z0-9_-]+)/g))
-          classes.set(match[2], match[1]);
-        if (rule.cssRules) visit(rule.cssRules);
+        const selectorText = rule.selectorText;
+        if (selectorText && selectorText.includes("CharacterName_")) {
+          for (const match of selectorText.matchAll(CHARACTER_NAME_CLASS_PATTERN)) target.set(match[2], match[1]);
+        }
+        if (rule.cssRules) visit(rule.cssRules, target);
       }
     };
     for (const sheet of document.styleSheets || []) {
       try {
-        visit(sheet.cssRules);
+        const rules = sheet.cssRules;
+        if (!rules) continue;
+        const ruleCount = rules.length;
+        let cached = typeof sheet === "object" && sheet !== null ? sheetClassCache.get(sheet) : null;
+        if (!cached || cached.ruleCount !== ruleCount) {
+          const sheetClasses = new Map();
+          visit(rules, sheetClasses);
+          cached = { ruleCount, sheetClasses };
+          if (typeof sheet === "object" && sheet !== null) sheetClassCache.set(sheet, cached);
+        }
+        for (const [key, value] of cached.sheetClasses) classes.set(key, value);
       } catch (_) {
         // Cross-origin stylesheets may be unreadable; names remain usable.
       }
@@ -144,18 +164,18 @@
   function createMemberNameRenderer({ escapeHtml: e, formatMemberName, isPlain, gameIcon, document }) {
     let classes = new Map();
     let cosmetics = new Map();
-    const validHrid = (value, type) => typeof value === "string" && new RegExp(`^/${type}/[a-z0-9_]+$`).test(value);
     const render = (member, saved) => {
       const name = formatMemberName(member);
       if (isPlain()) return `<span class="mwi-trial-member-name">${e(name)}</span>`;
       const appearance = member.id == null ? saved : cosmetics.get(String(member.id)) || saved;
       const icons = [appearance?.specialChatIconHrid, appearance?.chatIconHrid]
-        .filter((hrid) => validHrid(hrid, "chat_icons"))
+        .filter((hrid) => typeof hrid === "string" && CHAT_ICON_HRID_PATTERN.test(hrid))
         .map((hrid) => gameIcon("chat_icons_sprite", hrid.split("/").pop(), "mwi-trial-name-icon"))
         .join("");
-      const color = validHrid(appearance?.nameColorHrid, "name_colors")
-        ? classes.get(appearance.nameColorHrid.split("/").pop())
-        : null;
+      const color =
+        typeof appearance?.nameColorHrid === "string" && NAME_COLOR_HRID_PATTERN.test(appearance.nameColorHrid)
+          ? classes.get(appearance.nameColorHrid.split("/").pop())
+          : null;
       // Ranking overlays identify every native name, including names without a color.
       const native = classes.get("characterName") && classes.get("name");
       return `<span class="mwi-trial-member-name${native ? ` ${e(classes.get("characterName"))}` : ""}" translate="no">${icons}<span class="mwi-trial-name-text${native ? ` ${e(classes.get("name"))}${color ? ` ${e(color)}` : ""}` : ""}"${native ? ` data-name="${e(name)}"` : ""}><span>${e(name)}</span></span></span>`;
@@ -336,8 +356,7 @@
     }
     function activityMarkup(profile) {
       const character = profile?.sharableCharacter;
-      const action =
-        typeof character?.actionType === "string" && /^\/action_types\/([a-z_]+)$/.exec(character.actionType)?.[1];
+      const action = typeof character?.actionType === "string" && ACTION_TYPE_PATTERN.exec(character.actionType)?.[1];
       const activity = SKILL_ROWS.slice(0, 2).flat().includes(action)
         ? t(`trialName_${action}`)
         : ["combat", "labyrinth", "special"].includes(action)
@@ -382,8 +401,14 @@
         if (values.length)
           html += `<h4>${e(t(heading))}</h4><dl class="mwi-trial-profile-facts">${values.map((item) => metric(label(item[hrid]), number(item.level))).join("")}</dl>`;
       }
-      if (!isScreenshotMode())
-        html += `<details class="mwi-trial-raw"><summary>${e(t("trialProfileRaw"))}</summary><pre>${e(JSON.stringify(profile, null, 2))}</pre></details>`;
+      if (!isScreenshotMode()) {
+        let escapedRaw = profile && typeof profile === "object" ? rawProfileJsonCache.get(profile) : null;
+        if (escapedRaw == null) {
+          escapedRaw = e(JSON.stringify(profile, null, 2));
+          if (profile && typeof profile === "object") rawProfileJsonCache.set(profile, escapedRaw);
+        }
+        html += `<details class="mwi-trial-raw"><summary>${e(t("trialProfileRaw"))}</summary><pre>${escapedRaw}</pre></details>`;
+      }
       return html;
     }
     function historyMarkup(weeks) {
@@ -426,15 +451,14 @@
             : scope === "all"
               ? entry.all.total
               : entry[scope].average;
-      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
       entries.sort((a, b) => {
         const left = score(a),
           right = score(b);
         if (left === null || right === null)
-          return left === right ? collator.compare(a.name, b.name) : left === null ? 1 : -1;
+          return left === right ? rankingCollator.compare(a.name, b.name) : left === null ? 1 : -1;
         return (
           (metric === "joinedAt" ? left - right : right - left) ||
-          collator.compare(a.name, b.name) ||
+          rankingCollator.compare(a.name, b.name) ||
           a.key.localeCompare(b.key)
         );
       });
@@ -464,9 +488,15 @@
       return `<article class="mwi-trial-column" data-sort-key="${key}" data-trial-ranking-column="${key}"><h4>${e(title)}</h4>${controls}${entries.length ? `<table class="mwi-trial-table mwi-trial-ranking-table"><caption>${e(title)}</caption><thead><tr><th scope="col">${e(t("trialRankingRank"))}</th><th scope="col">${e(t("trialMember"))}</th><th scope="col">${e(t(metric === "joinedAt" ? "trialProfileJoinedAt" : metric === "participations" ? "trialRankingCount" : scope === "all" ? "trialRankingTotalMultiple" : "trialRankingMultiple"))}</th>${metric === "average" ? `<th scope="col">${e(t("trialRankingSamples"))}</th>` : ""}</tr></thead><tbody>${rows}</tbody></table>` : `<p class="mwi-trial-empty">${e(t(metric === "joinedAt" ? "trialRankingRosterEmpty" : "trialPlayerEmpty"))}</p>`}</article>`;
     }
 
-    function renderRankings({ records, rankingOrder, orderSaveFailed }) {
-      const players = api.playerRankings(records);
-      const members = api.currentMembershipRankings(getBridge()?.trialHistoryContext);
+    function renderRankings({
+      records,
+      players: precomputedPlayers,
+      rankingOrder,
+      orderSaveFailed,
+      showCurrentMembership = true
+    }) {
+      const players = precomputedPlayers || api.playerRankings(records);
+      const members = showCurrentMembership ? api.currentMembershipRankings(getBridge()?.trialHistoryContext) : [];
       const columns = rankingOrder
         .map((key, index) =>
           renderRankingColumn(

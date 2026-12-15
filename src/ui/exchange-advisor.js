@@ -147,20 +147,26 @@
       exchangeAdvisorFrameTask
     } = dependencies;
 
-    function isVisible(node) {
+    const creditColorByHrid = new Map(CREDIT_TYPES);
+
+    function visibleModalRect(node) {
       const modal = (node && node.closest && node.closest('[class*="Modal_modal"]')) || node;
-      if (!modal || !modal.isConnected || modal.hidden || modal.getAttribute("aria-hidden") === "true") return false;
+      if (!modal || !modal.isConnected || modal.hidden || modal.getAttribute("aria-hidden") === "true") return null;
       const rect = modal.getBoundingClientRect();
       const style = getComputedStyle(modal);
       const opacity = Number(style.opacity);
-      return (
-        rect.width > 0 &&
+      return rect.width > 0 &&
         rect.height > 0 &&
         style.display !== "none" &&
         style.visibility !== "hidden" &&
         style.pointerEvents !== "none" &&
         (!Number.isFinite(opacity) || opacity > 0.01)
-      );
+        ? rect
+        : null;
+    }
+
+    function isVisible(node) {
+      return visibleModalRect(node) !== null;
     }
 
     function findGuildExchangeModal() {
@@ -176,8 +182,8 @@
             enhancementLevel: enhancementLevelFromIcon(icon)
           }))
           .filter((item) => item.itemHrid);
-        const credit = icons.find((item) => CREDIT_TYPES.some(([hrid]) => hrid === item.itemHrid));
-        const selected = icons.find((item) => !CREDIT_TYPES.some(([hrid]) => hrid === item.itemHrid));
+        const credit = icons.find((item) => creditColorByHrid.has(item.itemHrid));
+        const selected = icons.find((item) => !creditColorByHrid.has(item.itemHrid));
         const { paymentInput, quantityInput } = guildExchangeQuantityInputs(element);
         const paymentQuantity = Number(paymentInput && paymentInput.value);
         const targetQuantity = Number(quantityInput && quantityInput.value);
@@ -254,7 +260,8 @@
     function positionGuildExchangeAdvisor(ui, modal) {
       const surface = ui && ui.surface;
       if (!surface) return false;
-      if (!modal || !modal.isConnected || !isVisible(modal)) {
+      const modalRect = modal ? visibleModalRect(modal) : null;
+      if (!modalRect) {
         surface.hidden = true;
         return false;
       }
@@ -267,9 +274,8 @@
         surface.style.visibility = "hidden";
         surface.hidden = false;
       }
-      const modalRect = modal.getBoundingClientRect();
       const surfaceRect = surface.getBoundingClientRect();
-      if (modalRect.width <= 0 || modalRect.height <= 0 || surfaceRect.width <= 0 || surfaceRect.height <= 0) {
+      if (surfaceRect.width <= 0 || surfaceRect.height <= 0) {
         surface.hidden = true;
         surface.style.removeProperty("visibility");
         return false;
@@ -469,7 +475,7 @@
         modalData,
         {
           creditName,
-          color: CREDIT_TYPES.find(([hrid]) => hrid === modalData.creditItemHrid)?.[1] || "#4fcdb5",
+          color: creditColorByHrid.get(modalData.creditItemHrid) || "#4fcdb5",
           best: replacement ? replacement.best : best,
           selected,
           selectedOptimal,
@@ -522,6 +528,22 @@
       });
     }
 
+    let repositionFrame = null;
+    function scheduleRepositionGuildExchangeAdvisor() {
+      if (repositionFrame !== null) return;
+      const ui = state.exchangeAdvisorUi;
+      if (!ui || !ui.modal) return;
+      const requestFrame =
+        typeof window.requestAnimationFrame === "function"
+          ? window.requestAnimationFrame.bind(window)
+          : (handler) => window.setTimeout(handler, 0);
+      repositionFrame = requestFrame(() => {
+        repositionFrame = null;
+        const currentUi = state.exchangeAdvisorUi;
+        if (currentUi && currentUi.modal) positionGuildExchangeAdvisor(currentUi, currentUi.modal);
+      });
+    }
+
     function watchGuildExchangeModals() {
       if (!document.body || state.exchangeAdvisorRootObserver) return;
       const Observer = guildExchangeMutationObserver();
@@ -532,12 +554,16 @@
           scheduleGuildExchangeAdvisor();
           return;
         }
-        if (
-          Array.from(mutations || []).some((mutation) =>
-            Array.from(mutation.addedNodes || []).some(nodeMayContainGuildExchangeModal)
-          )
-        ) {
-          scheduleGuildExchangeAdvisor();
+        if (!mutations) return;
+        for (const mutation of mutations) {
+          const added = mutation.addedNodes;
+          if (!added) continue;
+          for (let index = 0; index < added.length; index += 1) {
+            if (nodeMayContainGuildExchangeModal(added[index])) {
+              scheduleGuildExchangeAdvisor();
+              return;
+            }
+          }
         }
       });
       state.exchangeAdvisorRootObserver.observe(document.body, {
@@ -546,7 +572,7 @@
       });
       if (!state.exchangeAdvisorListenersInstalled) {
         const reposition = () => {
-          if (state.exchangeAdvisorUi && state.exchangeAdvisorUi.modal) scheduleGuildExchangeAdvisor();
+          if (state.exchangeAdvisorUi && state.exchangeAdvisorUi.modal) scheduleRepositionGuildExchangeAdvisor();
         };
         window.addEventListener("resize", reposition, { passive: true });
         window.addEventListener("orientationchange", reposition, { passive: true });

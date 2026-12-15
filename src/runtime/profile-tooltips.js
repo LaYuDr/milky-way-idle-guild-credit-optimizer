@@ -64,38 +64,54 @@
 
   function createRenderer({ page, getController }) {
     let reactDOM = null;
+    let cachedRuntime = null;
+    let lastMissQueueLength = -1;
     const mounted = new Set();
     function resolveReactDOM() {
       if (reactDOM) return reactDOM;
       const queue = page.webpackJsonprpg_web;
       if (!Array.isArray(queue) || queue.push === Array.prototype.push) return null;
-      // Webpack 4 exposes no public require. Register one isolated local module to
-      // inspect already-loaded exports; do not execute or replace any game module.
-      const id = `mwi-profile-tooltip-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      let runtime;
-      queue.push([
-        [],
-        {
-          [id]: (_module, _exports, require) => {
-            runtime = require;
-          }
-        },
-        [[id]]
-      ]);
-      if (!runtime) return null;
-      try {
-        for (const module of Object.values(runtime.c || {})) {
-          const value = module?.exports;
-          if (typeof value?.render === "function" && typeof value?.unmountComponentAtNode === "function") {
-            reactDOM = value;
-            break;
+      if (queue.length === lastMissQueueLength) return null;
+      if (!cachedRuntime) {
+        // Webpack 4 exposes no public require. Register one isolated local module to
+        // inspect already-loaded exports; do not execute or replace any game module.
+        const id = `mwi-profile-tooltip-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        let runtime;
+        try {
+          queue.push([
+            [],
+            {
+              [id]: (_module, _exports, require) => {
+                runtime = require;
+              }
+            },
+            [[id]]
+          ]);
+        } finally {
+          if (runtime) {
+            delete runtime.c?.[id];
+            delete runtime.m?.[id];
           }
         }
-      } finally {
-        delete runtime.c?.[id];
-        delete runtime.m?.[id];
+        if (!runtime) {
+          lastMissQueueLength = queue.length;
+          return null;
+        }
+        cachedRuntime = runtime;
       }
-      return reactDOM;
+      const cache = cachedRuntime.c;
+      if (cache && typeof cache === "object") {
+        for (const key in cache) {
+          if (!Object.prototype.hasOwnProperty.call(cache, key)) continue;
+          const value = cache[key]?.exports;
+          if (typeof value?.render === "function" && typeof value?.unmountComponentAtNode === "function") {
+            reactDOM = value;
+            return reactDOM;
+          }
+        }
+      }
+      lastMissQueueLength = queue.length;
+      return null;
     }
     function clear(container) {
       if (!mounted.delete(container)) return;

@@ -15,7 +15,7 @@
   const MAX_SIDEBAR_ANCESTORS = 12;
 
   function labelForTab(tab) {
-    return String(tab.textContent || tab.innerText || "")
+    return String(tab.textContent ?? tab.innerText ?? "")
       .replaceAll("\n", "")
       .trim();
   }
@@ -64,9 +64,15 @@
   }
 
   function nativeTabs(tabBar) {
-    return Array.from(tabBar.children || [], (element) => ({ element, label: labelForTab(element) })).filter((tab) =>
-      EXPECTED_LABELS.has(tab.label)
-    );
+    const children = tabBar?.children;
+    if (!children || children.length < 4) return [];
+    const recognized = [];
+    for (let index = 0; index < children.length; index += 1) {
+      const element = children[index];
+      const label = labelForTab(element);
+      if (EXPECTED_LABELS.has(label)) recognized.push({ element, label });
+    }
+    return recognized;
   }
 
   function visibleTabBar(tabBar) {

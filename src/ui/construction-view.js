@@ -5,6 +5,27 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
+  const dateFormatterCache = new Map();
+  const segmentRegexCache = new Map();
+
+  function getMonthDayFormatter(locale) {
+    let formatter = dateFormatterCache.get(locale);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat(locale, { month: "numeric", day: "numeric" });
+      dateFormatterCache.set(locale, formatter);
+    }
+    return formatter;
+  }
+
+  function getSegmentRegex(segment) {
+    let regex = segmentRegexCache.get(segment);
+    if (!regex) {
+      regex = new RegExp(`(^|[/_-])${segment}([/_-]|$)`);
+      segmentRegexCache.set(segment, regex);
+    }
+    return regex;
+  }
+
   function createConstructionView(dependencies) {
     const {
       state,
@@ -101,6 +122,18 @@
       return Number.isSafeInteger(weeks) && weeks >= 0 && weeks <= 12 ? weeks : 0;
     }
 
+    let cachedDefsSource = null;
+    let cachedDefsByHrid = null;
+
+    function definitionsByHrid(definitions) {
+      if (definitions === cachedDefsSource && cachedDefsByHrid) return cachedDefsByHrid;
+      const map = new Map();
+      for (const definition of definitions || []) map.set(definition.hrid, definition);
+      cachedDefsSource = definitions;
+      cachedDefsByHrid = map;
+      return map;
+    }
+
     function guildBuildingDefinitions() {
       return buildingDataApi.definitions();
     }
@@ -117,10 +150,11 @@
         .pop()
         .toLowerCase();
       if (!segment) return false;
+      const pattern = getSegmentRegex(segment);
       const candidates = shrineIdentityValues(record, fallbackHrid).filter((value) => typeof value === "string");
       return candidates.some((value) => {
         const normalized = value.toLowerCase();
-        return normalized === buildingHrid || new RegExp(`(^|[/_-])${segment}([/_-]|$)`).test(normalized);
+        return normalized === buildingHrid || pattern.test(normalized);
       });
     }
 
@@ -158,7 +192,7 @@
     }
 
     function reconcileGuildBuildingPlans(definitions) {
-      const byHrid = new Map(definitions.map((definition) => [definition.hrid, definition]));
+      const byHrid = definitionsByHrid(definitions);
       let changed = false;
       let adjustedCount = 0;
       let removedCount = 0;
@@ -211,7 +245,7 @@
 
     function guildBuildingPlan(definitions, historySummary) {
       reconcileGuildBuildingPlans(definitions);
-      const byHrid = new Map(definitions.map((definition) => [definition.hrid, definition]));
+      const byHrid = definitionsByHrid(definitions);
       const planning = guildPointPlanningBudget(historySummary);
       return {
         ...core.buildGuildConstructionPlan(
@@ -227,7 +261,7 @@
 
     function syncGuildPointHistory() {
       const summary = state.guildPointSummary;
-      if (!summary || state.guildPointSummaryCached) return guildPointHistorySummary();
+      if (state.guildStatus === "none" || !summary || state.guildPointSummaryCached) return guildPointHistorySummary();
       const update = core.recordGuildPointObservation(state.guildPointHistory, {
         guildId: summary.guildId,
         lifetimePoints: summary.lifetimePoints,
@@ -299,9 +333,7 @@
 
     function guildPointWeekLabel(weekStartAt) {
       try {
-        const date = new Intl.DateTimeFormat(ui().locale, { month: "numeric", day: "numeric" }).format(
-          new Date(weekStartAt)
-        );
+        const date = getMonthDayFormatter(ui().locale).format(new Date(weekStartAt));
         const ordinal = Math.floor((Number(weekStartAt) - guildTrialFirstStartAt) / (7 * 24 * 60 * 60 * 1000)) + 1;
         return Number.isSafeInteger(ordinal) && ordinal > 0
           ? t("guildPointWeekWithDate", { count: formatNumber(ordinal), date })
@@ -324,6 +356,7 @@
     }
 
     function guildPointForecastBasis(historySummary) {
+      if (historySummary && historySummary.forecastSource === "tracked") return historySummary;
       const history = historySummary || guildPointHistorySummary();
       const hasConflict = history.supplemented?.status === "known_points_exceed_total";
       const effectiveForecastPoints = hasConflict ? null : history.forecastPoints;
@@ -890,7 +923,7 @@
     }
 
     function renderGuildConstructionQueue(plan, definitions, spriteBaseHref) {
-      const byHrid = new Map(definitions.map((definition) => [definition.hrid, definition]));
+      const byHrid = definitionsByHrid(definitions);
       const groups = plan.plans.map((buildingPlan, planIndex) => {
         const definition = byHrid.get(buildingPlan.buildingHrid);
         const label = guildBuildingLabel(definition);
@@ -975,7 +1008,7 @@
       const results = panel && panel.querySelector('[data-role="construction-results"]');
       if (!results) return;
       const definitions = guildBuildingDefinitions();
-      const historySummary = guildPointHistorySummary();
+      const historySummary = guildPointForecastBasis(guildPointHistorySummary());
       const plan = guildBuildingPlan(definitions, historySummary);
       const budget = results.querySelector(".mwi-construction-budget");
       if (budget) {
@@ -1003,7 +1036,7 @@
       }
       const queuePane = results.querySelector(".mwi-construction-queue-pane");
       if (queuePane)
-        queuePane.innerHTML = renderGuildConstructionQueue(plan, definitions, guildBuildingSpriteBaseHref());
+        updateRenderedMarkup(queuePane, renderGuildConstructionQueue(plan, definitions, guildBuildingSpriteBaseHref()));
       const eta = results.querySelector(".mwi-guild-point-eta");
       if (eta) eta.outerHTML = renderGuildPointEta(plan, historySummary);
       const planningSummary = results.querySelector('[data-role="guild-point-planning-summary"]');
@@ -1016,17 +1049,56 @@
       }
     }
 
+    function applyGuildPlannerState(saved) {
+      const next = saved && typeof saved === "object" ? saved : {};
+      discardGuildBuildingClearUndo();
+      constructionUi.trackedGuildPointEditWeekStarts.clear();
+      constructionUi.trackedGuildPointEditWarning = null;
+      const plans = Array.isArray(next.plans)
+        ? next.plans.map((plan, index) => ({ id: `building-plan-${index + 1}`, ...plan }))
+        : [];
+      state.buildingPlans = plans;
+      state.nextBuildingPlanId = plans.length + 1;
+      state.manualGuildPoints = next.manualGuildPoints ?? null;
+      state.guildPointHistory = next.guildPointHistory || {
+        guildId: String(state.guildId || ""),
+        lastObservation: null,
+        weeks: [],
+        manualWeeks: []
+      };
+      state.buildingCategory = next.category || "all";
+      state.buildingSearch = next.search || "";
+      state.guildPointForecastStartAt = next.guildPointSettings?.guildPointForecastStartAt ?? guildTrialFirstStartAt;
+      state.guildPointPlanningWeeks = next.guildPointSettings?.guildPointPlanningWeeks ?? 0;
+      state.guildPointForecastSaveFailed = next.guildPointSettings?.guildPointForecastSaveFailed === true;
+      state.buildingPlanNotice = "";
+      constructionUi.pickerOpen = next.constructionUi?.pickerOpen ?? plans.length === 0;
+      constructionUi.guildPointHistoryOpen = next.constructionUi?.guildPointHistoryOpen === true;
+      constructionUi.expandedBuildingHrids = new Set(next.constructionUi?.expandedBuildingHrids || []);
+    }
+
     function refreshGuildConstruction(panel) {
       hydrateBridgeData();
       extractItemDetailsFromReact();
       hydrateLocalInitData();
-      const definitions = guildBuildingDefinitions();
-      const historySummary = syncGuildPointHistory();
-      const plan = guildBuildingPlan(definitions, historySummary);
       const status = panel.querySelector('[data-role="construction-status"]');
       const results = panel.querySelector('[data-role="construction-results"]');
       const statusText = status && status.querySelector('[data-role="construction-status-text"]');
       const undoButton = status && status.querySelector('[data-role="undo-clear-building-plans"]');
+      if (state.guildStatus === "none") {
+        if (statusText) statusText.textContent = "";
+        else if (status) status.textContent = "";
+        if (undoButton) undoButton.hidden = true;
+        if (status) status.hidden = true;
+        updateRenderedMarkup(
+          results,
+          `<div class="mwi-empty" data-role="construction-no-guild">${escapeHtml(t("constructionNoGuild"))}</div>`
+        );
+        return;
+      }
+      const definitions = guildBuildingDefinitions();
+      const historySummary = guildPointForecastBasis(syncGuildPointHistory());
+      const plan = guildBuildingPlan(definitions, historySummary);
       if (statusText) statusText.textContent = state.buildingPlanNotice || "";
       else if (status) status.textContent = state.buildingPlanNotice || "";
       if (undoButton) undoButton.hidden = !hasGuildBuildingClearUndo();
@@ -1036,7 +1108,7 @@
     }
 
     function guildConstructionText(plan, definitions) {
-      const byHrid = new Map(definitions.map((definition) => [definition.hrid, definition]));
+      const byHrid = definitionsByHrid(definitions);
       const budget = plan.availableGuildPoints === null ? "-" : formatNumber(plan.availableGuildPoints);
       const remaining = plan.remainingGuildPoints === null ? "-" : formatNumber(plan.remainingGuildPoints);
       return [
@@ -1068,13 +1140,19 @@
       } catch (_) {
         state.buildingPlanNotice = t("buildingPlanCopyFailed");
       }
-      refreshGuildConstruction(panel);
+      const status = panel && panel.querySelector('[data-role="construction-status"]');
+      const statusText = status && status.querySelector('[data-role="construction-status-text"]');
+      const undoButton = status && status.querySelector('[data-role="undo-clear-building-plans"]');
+      if (statusText) statusText.textContent = state.buildingPlanNotice || "";
+      else if (status) status.textContent = state.buildingPlanNotice || "";
+      if (undoButton) undoButton.hidden = !hasGuildBuildingClearUndo();
+      if (status) status.hidden = !state.buildingPlanNotice && !hasGuildBuildingClearUndo();
     }
 
     function exportGuildConstructionCsv() {
       const definitions = guildBuildingDefinitions();
       const plan = guildBuildingPlan(definitions);
-      const byHrid = new Map(definitions.map((definition) => [definition.hrid, definition]));
+      const byHrid = definitionsByHrid(definitions);
       const escapeCsv = (value) => `"${String(value).replaceAll('"', '""')}"`;
       const rows = [
         [
@@ -1117,11 +1195,13 @@
       const escapeCsv = (value) => `"${String(value).replaceAll('"', '""')}"`;
       const rows = [[t("guildPointCsvWeekStart"), t("guildPointCsvEarned"), t("guildPointCsvStatus")]];
       const exported = new Map(history.trackedWeeks.map((record) => [record.weekStartAt, record]));
+      const rawByWeek = new Map();
       for (const raw of state.guildPointHistory?.weeks || []) {
+        if (!rawByWeek.has(raw.weekStartAt)) rawByWeek.set(raw.weekStartAt, raw);
         if (raw.source !== "estimated" && !exported.has(raw.weekStartAt)) exported.set(raw.weekStartAt, raw);
       }
       for (const entry of [...exported.values()].sort((left, right) => left.weekStartAt - right.weekStartAt)) {
-        const raw = (state.guildPointHistory?.weeks || []).find((record) => record.weekStartAt === entry.weekStartAt);
+        const raw = rawByWeek.get(entry.weekStartAt);
         const partial =
           raw &&
           raw.source !== "estimated" &&
@@ -1186,15 +1266,19 @@
     function saveManualGuildPointHistory(entries) {
       const originalHistory = state.guildPointHistory;
       let nextHistory = originalHistory;
+      const trackedByWeek = new Map();
+      for (const record of originalHistory?.weeks || []) {
+        if (record.complete && !trackedByWeek.has(record.weekStartAt)) trackedByWeek.set(record.weekStartAt, record);
+      }
+      const manualByWeek = new Map();
+      for (const record of originalHistory?.manualWeeks || []) {
+        if (!manualByWeek.has(record.weekStartAt)) manualByWeek.set(record.weekStartAt, record);
+      }
       for (const entry of Array.isArray(entries) ? entries : []) {
         const weekStartAt = Number(entry && entry.weekStartAt);
         const rawPoints = String((entry && entry.earnedPoints) ?? "").trim();
-        const trackedRecord = (originalHistory?.weeks || []).find(
-          (record) => record.complete && record.weekStartAt === weekStartAt
-        );
-        const existingManualRecord = (originalHistory?.manualWeeks || []).find(
-          (record) => record.weekStartAt === weekStartAt
-        );
+        const trackedRecord = trackedByWeek.get(weekStartAt);
+        const existingManualRecord = manualByWeek.get(weekStartAt);
         if (rawPoints === "") {
           nextHistory = core.removeManualGuildPointWeek(nextHistory, weekStartAt, {
             discardZeroTracked:
@@ -1297,6 +1381,7 @@
       saveManualGuildPointHistory,
       removeManualGuildPointWeek,
       resetGuildPointHistory,
+      applyGuildPlannerState,
       dispose
     };
   }

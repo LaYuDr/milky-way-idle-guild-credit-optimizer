@@ -5,17 +5,25 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
   const keyFor = (name) => (typeof name === "string" ? name.trim().toLowerCase() : "");
+  function profileName(profile) {
+    const character = profile?.sharableCharacter;
+    return character?.name || profile?.characterName || profile?.name || "";
+  }
+
   function profileIdentity(profile) {
     const character = profile?.sharableCharacter || {};
-    const skills = Object.values(profile?.characterSkills || {});
-    const id =
-      character.id ??
-      character.characterId ??
-      profile?.characterId ??
-      skills.find((skill) => skill?.characterId != null)?.characterId;
+    let id = character.id ?? character.characterId ?? profile?.characterId;
+    if (id == null && profile?.characterSkills && typeof profile.characterSkills === "object") {
+      for (const skill of Object.values(profile.characterSkills)) {
+        if (skill?.characterId != null) {
+          id = skill.characterId;
+          break;
+        }
+      }
+    }
     return {
       id: id == null ? null : String(id),
-      name: character.name || profile?.characterName || profile?.name || ""
+      name: profileName(profile)
     };
   }
 
@@ -40,7 +48,7 @@
       hooks.delete(controller);
     }
     function remember(profile, ownerId) {
-      const key = keyFor(profileIdentity(profile).name);
+      const key = keyFor(profileName(profile));
       if (!key) return;
       cache.delete(key);
       cache.set(key, { profile, ownerId, at: Date.now() });
@@ -53,7 +61,7 @@
         // The official profile_shared handler supplies this object. All unrelated
         // and functional state updates pass through unchanged.
         const profile = update && typeof update === "object" ? update.sharableProfile : null;
-        const key = keyFor(profileIdentity(profile).name);
+        const key = keyFor(profileName(profile));
         const entry = profile && hook.pending.get(key);
         if (!entry) return hook.original.apply(this, arguments);
         hook.pending.delete(key);
@@ -94,7 +102,7 @@
         if (!force) {
           const current = controller?.state?.sharableProfile;
           if (cache.has(key) && cache.get(key).ownerId !== controller?.state?.character?.id) cache.delete(key);
-          if (!cache.has(key) && keyFor(profileIdentity(current).name) === key) {
+          if (!cache.has(key) && keyFor(profileName(current)) === key) {
             remember(current, controller?.state?.character?.id);
           }
           if (cache.has(key)) {

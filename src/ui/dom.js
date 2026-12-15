@@ -12,11 +12,12 @@
     return true;
   }
 
+  const ESCAPE_HTML_PATTERN = /[&<>'"]/g;
+  const ESCAPE_HTML_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" };
+  const SIMPLE_SPRITE_MARKER = /^[a-z0-9_.-]+$/i;
+
   function escapeHtml(value) {
-    return String(value).replace(
-      /[&<>'"]/g,
-      (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]
-    );
+    return String(value).replace(ESCAPE_HTML_PATTERN, (character) => ESCAPE_HTML_MAP[character]);
   }
 
   function renderHelpSummary(title, preview) {
@@ -65,10 +66,20 @@
   }
 
   function findSpriteBaseHref(root, marker) {
-    if (!root || typeof root.querySelectorAll !== "function") return "";
+    if (!root) return "";
+    const trimmed = String(marker || "").trim();
+    if (!trimmed) return "";
+    if (typeof root.querySelector === "function" && SIMPLE_SPRITE_MARKER.test(trimmed)) {
+      const fast = root.querySelector(`use[href*="${trimmed}"],use[xlink\\:href*="${trimmed}"]`);
+      if (fast) {
+        const base = spriteBaseFromReference(fast.getAttribute("href") || fast.getAttribute("xlink:href"), trimmed);
+        if (base) return base;
+      }
+    }
+    if (typeof root.querySelectorAll !== "function") return "";
     for (const useElement of root.querySelectorAll("use")) {
       const reference = useElement.getAttribute("href") || useElement.getAttribute("xlink:href");
-      const base = spriteBaseFromReference(reference, marker);
+      const base = spriteBaseFromReference(reference, trimmed);
       if (base) return base;
     }
     return "";

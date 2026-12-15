@@ -84,6 +84,7 @@
       targetSummaryMissing: "（未识别：{missing}）",
       shrineLevelsRead: "公会神龛等级已读取：{summaries}。",
       shrineLevelsReading: "正在读取当前公会神龛建筑等级…",
+      shrineLevelsNoGuild: "当前未加入公会，无法读取公会神龛上限。",
       shrine: "神龛",
       startLevel: "起始等级",
       targetLevel: "目标等级",
@@ -355,6 +356,7 @@
       dragConstructionPlan: "调整 {building} 的施工顺序",
       constructionQueueEmptyTitle: "施工计划为空",
       constructionQueueEmpty: "选择“添加建筑”开始规划。",
+      constructionNoGuild: "当前未加入公会。加入公会后将自动加载该公会的建设计划与点数记录，原公会的本机规划已保留。",
       constructionGroupBudgetCutoff: "预算可升至 {level} 级 · 下一等级还差 {count}",
       constructionBudgetUnbudgeted: "待预算",
       constructionWithinBudget: "预算内",
@@ -438,6 +440,10 @@
       guideReadyHint: "开启后会根据规划和实时库存标出下一步，不会自动操作。",
       guideNoPlans: "尚未添加神龛计划",
       guideNoPlansHint: "添加至少一项神龛升级后即可开始指引。",
+      guideNoGuild: "当前未加入公会",
+      guideNoGuildHint: "加入公会后才能进行公会兑换与神龛升级指引。",
+      guideAboveCap: "计划目标超过当前公会神龛上限",
+      guideAboveCapHint: "当前公会神龛等级不足以继续升级所选计划，请调整目标等级或等待公会升级神龛。",
       guideLoading: "正在计算指引步骤",
       guideLoadingHint: "等待神龛规则、库存或市场数据完成读取。",
       guideComplete: "当前计划已经完成",
@@ -718,6 +724,12 @@
       trialHistoryHint:
         "试炼结束后，打开游戏中的“统计”即可自动归档本次返回的全部已完成项目。记录保存在当前浏览器，按服务器和角色隔离；未采集的往期数据可通过手动整理文件导入。",
       trialHistoryEmpty: "暂无记录。可导入历史文件，或在试炼结束后打开游戏中的“统计”。",
+      trialGuildScopeEmpty:
+        "当前所选公会暂无试炼记录。可在上方切换查看其他公会的往期记录，或在试炼结束后打开游戏中的“统计”。",
+      trialChooseGuild: "公会范围",
+      trialCurrentGuildBadge: "当前公会",
+      trialManualGuildScope: "手动整理（未注明公会）",
+      trialExportGuild: "导出当前公会 JSON",
       trialSavedCount: "{count} 条记录",
       trialSaveFailed: "部分记录尚未保存到浏览器。请先导出备份，再检查浏览器存储空间；当前页面仍保留待保存数据。",
       trialLoadFailed: "部分本地记录读取失败，已保留原数据。当前仅显示可读取的记录。",
@@ -911,6 +923,7 @@
       targetSummaryMissing: " (unread: {missing})",
       shrineLevelsRead: "Guild shrine levels read: {summaries}.",
       shrineLevelsReading: "Reading current guild shrine building levels…",
+      shrineLevelsNoGuild: "Not in a guild; guild shrine caps are unavailable.",
       shrine: "Shrine",
       startLevel: "Starting level",
       targetLevel: "Target level",
@@ -1200,6 +1213,8 @@
       dragConstructionPlan: "Reorder {building}",
       constructionQueueEmptyTitle: "Your construction plan is empty",
       constructionQueueEmpty: "Choose Add building to start planning.",
+      constructionNoGuild:
+        "You are not currently in a guild. Join a guild to load its construction plan and guild point history; previous guild plans remain saved locally.",
       constructionGroupBudgetCutoff: "Budget reaches level {level} · next level needs {count} more",
       constructionBudgetUnbudgeted: "No budget",
       constructionWithinBudget: "Within budget",
@@ -1284,6 +1299,11 @@
       guideReadyHint: "It marks the next step from your plan and live inventory without taking actions.",
       guideNoPlans: "No shrine plan yet",
       guideNoPlansHint: "Add at least one shrine upgrade to start the guide.",
+      guideNoGuild: "Not in a guild",
+      guideNoGuildHint: "Join a guild to use guild credit exchange and shrine upgrade guidance.",
+      guideAboveCap: "Planned targets exceed current guild shrine caps",
+      guideAboveCapHint:
+        "Your current guild’s shrine levels cannot upgrade the selected plans further. Lower the targets or wait for guild shrine upgrades.",
       guideLoading: "Calculating the next step",
       guideLoadingHint: "Waiting for shrine rules, inventory, or market data.",
       guideComplete: "The current plan is complete",
@@ -1592,6 +1612,12 @@
       trialHistoryHint:
         "After a trial ends, open the game’s Stats to archive every completed trial in its response. Records stay in this browser, separated by server and character. Past results can also be imported from manual transcripts.",
       trialHistoryEmpty: "No records yet. Import a history file or open the game’s Stats after a trial ends.",
+      trialGuildScopeEmpty:
+        "No trial records for the selected guild yet. Switch guilds above to view archived records, or open the game’s Stats after a trial ends.",
+      trialChooseGuild: "Guild scope",
+      trialCurrentGuildBadge: "Current",
+      trialManualGuildScope: "Manual transcript (unspecified guild)",
+      trialExportGuild: "Export guild JSON",
       trialSavedCount: "{count} records",
       trialSaveFailed:
         "Some records could not be saved. Export a backup before checking browser storage space; unsaved data is still available on this page.",
@@ -1752,8 +1778,10 @@
   }
 
   function interpolate(template, values) {
-    return String(template).replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key) =>
-      values && values[key] !== undefined ? String(values[key]) : `{${key}}`
+    const text = String(template);
+    if (!values || !text.includes("{")) return text;
+    return text.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, key) =>
+      values[key] !== undefined ? String(values[key]) : `{${key}}`
     );
   }
 

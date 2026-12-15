@@ -11,6 +11,8 @@
   }
 
   const DEFAULT_GUILD_TOKEN_BUDGET_SNAP_PERCENTAGES = [20, 40, 50, 60, 80, 100];
+  const zhCollator = new Intl.Collator("zh-CN");
+  const conversionsCache = new WeakMap();
 
   function guildTokenBudgetPercentage(value, maximum) {
     const max = Math.max(0, Math.floor(Number(maximum) || 0));
@@ -113,11 +115,11 @@
       .sort((left, right) => {
         if (left.status === "ok" && right.status !== "ok") return -1;
         if (right.status === "ok" && left.status !== "ok") return 1;
-        if (left.status !== "ok" || right.status !== "ok") return left.itemName.localeCompare(right.itemName, "zh-CN");
+        if (left.status !== "ok" || right.status !== "ok") return zhCollator.compare(left.itemName, right.itemName);
         return (
           left.costPerCredit - right.costPerCredit ||
           left.cost - right.cost ||
-          left.itemName.localeCompare(right.itemName, "zh-CN")
+          zhCollator.compare(left.itemName, right.itemName)
         );
       });
   }
@@ -193,17 +195,23 @@
   }
 
   function bestConversionForBudget(conversions, buyPrices, budget) {
-    const candidates = (Array.isArray(conversions) ? conversions : [])
-      .map((conversion) => evaluateBudgetConversion(conversion, buyPrices && buyPrices[conversion.itemHrid], budget))
-      .filter((result) => result.status === "ok")
-      .sort(
-        (left, right) =>
-          right.actualCredits - left.actualCredits ||
-          left.costPerCredit - right.costPerCredit ||
-          left.cost - right.cost ||
-          left.itemName.localeCompare(right.itemName, "zh-CN")
-      );
-    return candidates[0] || null;
+    let best = null;
+    for (const conversion of Array.isArray(conversions) ? conversions : []) {
+      const candidate = evaluateBudgetConversion(conversion, buyPrices && buyPrices[conversion.itemHrid], budget);
+      if (candidate.status !== "ok") continue;
+      if (
+        !best ||
+        candidate.actualCredits > best.actualCredits ||
+        (candidate.actualCredits === best.actualCredits &&
+          (candidate.costPerCredit < best.costPerCredit ||
+            (candidate.costPerCredit === best.costPerCredit &&
+              (candidate.cost < best.cost ||
+                (candidate.cost === best.cost && zhCollator.compare(candidate.itemName, best.itemName) < 0)))))
+      ) {
+        best = candidate;
+      }
+    }
+    return best;
   }
 
   function estimateSaleReplacement(options) {
@@ -642,12 +650,8 @@
     const guildId = String(previousHistory.guildId || (lastObservation && lastObservation.guildId) || "");
     if (!observation) return { changed: false, history: { guildId, lastObservation, weeks, manualWeeks } };
 
-    const guildChanged = Boolean(
-      lastObservation &&
-      lastObservation.guildId &&
-      observation.guildId &&
-      lastObservation.guildId !== observation.guildId
-    );
+    const previousGuildId = String((lastObservation && lastObservation.guildId) || previousHistory.guildId || "");
+    const guildChanged = Boolean(previousGuildId && observation.guildId && previousGuildId !== observation.guildId);
     if (!lastObservation || guildChanged || observation.lifetimePoints < lastObservation.lifetimePoints) {
       return {
         changed: true,
@@ -853,21 +857,24 @@
     const currentSample = forecast.forecastSamples.find((record) => record.weekStartAt === currentWeekStartAt);
     if (currentSample) samples.push(currentSample);
     const recordsByWeek = new Map(forecast.trackedWeeks.map((record) => [record.weekStartAt, record]));
+    const linearModel = fitLinearModel(samples);
     let estimatedCount = 0;
-    for (let index = 0; index < pastWeekCount; index += 1) {
-      const weekStartAt = firstTrial + index * GUILD_POINT_WEEK_MS;
-      if (recordsByWeek.has(weekStartAt)) continue;
-      const earnedPoints = guildPointModelPrediction(samples, weekStartAt, "linear");
-      if (earnedPoints === null) continue;
-      recordsByWeek.set(weekStartAt, {
-        weekStartAt,
-        earnedPoints,
-        complete: true,
-        coverage: "partial",
-        observedAt: observed,
-        source: "estimated"
-      });
-      estimatedCount += 1;
+    if (linearModel && linearModel.variance) {
+      for (let index = 0; index < pastWeekCount; index += 1) {
+        const weekStartAt = firstTrial + index * GUILD_POINT_WEEK_MS;
+        if (recordsByWeek.has(weekStartAt)) continue;
+        const earnedPoints = evaluateLinearModel(linearModel, weekStartAt);
+        if (earnedPoints === null) continue;
+        recordsByWeek.set(weekStartAt, {
+          weekStartAt,
+          earnedPoints,
+          complete: true,
+          coverage: "partial",
+          observedAt: observed,
+          source: "estimated"
+        });
+        estimatedCount += 1;
+      }
     }
     return {
       status: "ok",
@@ -900,25 +907,60 @@
     );
   }
 
-  function guildPointModelPrediction(samples, targetWeekStartAt, method = "mean") {
-    if (samples.length < 2) return null;
-    const origin = samples[0].weekStartAt;
-    const xs = samples.map((record) => (record.weekStartAt - origin) / GUILD_POINT_WEEK_MS);
-    const meanX = xs.reduce((sum, x) => sum + x, 0) / samples.length;
-    const meanY = samples.reduce((sum, record) => sum + record.earnedPoints, 0) / samples.length;
-    let prediction = meanY;
-    if (method === "linear") {
-      const variance = xs.reduce((sum, x) => sum + (x - meanX) ** 2, 0);
-      if (!variance) return null;
-      const slope =
-        samples.reduce((sum, record, i) => sum + (xs[i] - meanX) * (record.earnedPoints - meanY), 0) / variance;
-      prediction += slope * ((targetWeekStartAt - origin) / GUILD_POINT_WEEK_MS - meanX);
-    } else if (method === "legacy") {
-      prediction =
-        samples.at(-1).earnedPoints + (samples.at(-1).earnedPoints - samples[0].earnedPoints) / (samples.length - 1);
-    }
+  function roundGuildPointPrediction(prediction) {
     const rounded = Math.max(0, Math.round(prediction));
     return Number.isSafeInteger(rounded) ? rounded : null;
+  }
+
+  function fitLinearModel(samples) {
+    if (samples.length < 2) return null;
+    const origin = samples[0].weekStartAt;
+    const count = samples.length;
+    const xs = new Array(count);
+    let sumX = 0;
+    let sumY = 0;
+    for (let i = 0; i < count; i += 1) {
+      const x = (samples[i].weekStartAt - origin) / GUILD_POINT_WEEK_MS;
+      xs[i] = x;
+      sumX += x;
+      sumY += samples[i].earnedPoints;
+    }
+    const meanX = sumX / count;
+    const meanY = sumY / count;
+    let variance = 0;
+    let covariance = 0;
+    for (let i = 0; i < count; i += 1) {
+      const dx = xs[i] - meanX;
+      variance += dx * dx;
+      covariance += dx * (samples[i].earnedPoints - meanY);
+    }
+    return {
+      origin,
+      meanX,
+      meanY,
+      variance,
+      slope: variance ? covariance / variance : null
+    };
+  }
+
+  function evaluateLinearModel(model, targetWeekStartAt) {
+    if (!model || !model.variance) return null;
+    return roundGuildPointPrediction(
+      model.meanY + model.slope * ((targetWeekStartAt - model.origin) / GUILD_POINT_WEEK_MS - model.meanX)
+    );
+  }
+
+  function guildPointModelPrediction(samples, targetWeekStartAt, method = "mean") {
+    if (samples.length < 2) return null;
+    if (method === "linear") return evaluateLinearModel(fitLinearModel(samples), targetWeekStartAt);
+    if (method === "legacy") {
+      const first = samples[0].earnedPoints;
+      const last = samples[samples.length - 1].earnedPoints;
+      return roundGuildPointPrediction(last + (last - first) / (samples.length - 1));
+    }
+    let sumY = 0;
+    for (let i = 0; i < samples.length; i += 1) sumY += samples[i].earnedPoints;
+    return roundGuildPointPrediction(sumY / samples.length);
   }
 
   // Rolling-origin evaluation: every training window ends before its target week.
@@ -938,14 +980,20 @@
     const predictions = [];
     for (const target of records) {
       if (Number.isFinite(options.beforeWeekStartAt) && target.weekStartAt >= options.beforeWeekStartAt) continue;
+      const minWeekStartAt = forecastStartAt ?? target.weekStartAt - lookback * GUILD_POINT_WEEK_MS;
       const samples = records.filter(
-        (record) =>
-          record.weekStartAt < target.weekStartAt &&
-          record.weekStartAt >= (forecastStartAt ?? target.weekStartAt - lookback * GUILD_POINT_WEEK_MS)
+        (record) => record.weekStartAt < target.weekStartAt && record.weekStartAt >= minWeekStartAt
       );
+      const model = fitLinearModel(samples);
+      if (!model || !model.variance) continue;
+      const meanPred = roundGuildPointPrediction(model.meanY);
+      const linearPred = evaluateLinearModel(model, target.weekStartAt);
+      const first = samples[0].earnedPoints;
+      const last = samples[samples.length - 1].earnedPoints;
+      const legacyPred = roundGuildPointPrediction(last + (last - first) / (samples.length - 1));
+      if (meanPred === null || linearPred === null || legacyPred === null) continue;
       const row = { weekStartAt: target.weekStartAt, actual: target.earnedPoints };
-      const candidates = results.map((result) => guildPointModelPrediction(samples, target.weekStartAt, result.method));
-      if (candidates.some((value) => value === null)) continue;
+      const candidates = [meanPred, linearPred, legacyPred];
       for (let i = 0; i < results.length; i += 1) {
         const result = results[i];
         const predicted = candidates[i];
@@ -1016,17 +1064,13 @@
         : forecastEndAt - forecastWeekCount * GUILD_POINT_WEEK_MS;
     const window = completedWeeks.filter((record) => record.weekStartAt >= forecastStartAt);
     const samples = window.filter(isGuildPointForecastSample);
-    const backtest = backtestGuildPointForecast(
-      { weeks: window },
-      { forecastWeekCount, forecastStartAt: options.forecastStartAt, beforeWeekStartAt: forecastEndAt }
-    );
     const forecastMethod = "linear";
-    const forecastPoints = guildPointModelPrediction(samples, currentWeekStartAt, forecastMethod);
-    const nextWeekForecastPoints = guildPointModelPrediction(
-      samples,
-      currentWeekStartAt + GUILD_POINT_WEEK_MS,
-      forecastMethod
-    );
+    const linearModel = fitLinearModel(samples);
+    const forecastPoints = evaluateLinearModel(linearModel, currentWeekStartAt);
+    const nextWeekForecastPoints = evaluateLinearModel(linearModel, currentWeekStartAt + GUILD_POINT_WEEK_MS);
+    const optionForecastStartAt = options.forecastStartAt;
+    let backtestComputed = false;
+    let cachedBacktest;
     return {
       trackedWeeks,
       weeks,
@@ -1045,7 +1089,16 @@
       partialSampleCount: window.filter((record) => record.source !== "estimated" && !isReliableGuildPointWeek(record))
         .length,
       forecastMethod,
-      backtest,
+      get backtest() {
+        if (!backtestComputed) {
+          backtestComputed = true;
+          cachedBacktest = backtestGuildPointForecast(
+            { weeks: window },
+            { forecastWeekCount, forecastStartAt: optionForecastStartAt, beforeWeekStartAt: forecastEndAt }
+          );
+        }
+        return cachedBacktest;
+      },
       currentWeekStartAt,
       forecastStartAt,
       forecastEndAt
@@ -1389,24 +1442,45 @@
   }
 
   function conversionsFromItemDetails(itemDetails, creditItemHrid) {
-    const details = Array.isArray(itemDetails)
-      ? itemDetails.map((detail) => [detail && (detail.itemHrid || detail.hrid), detail])
-      : Object.entries(itemDetails || {});
-    return details.flatMap(([itemKey, detail]) =>
-      (detail && Array.isArray(detail.guildCreditConversions) ? detail.guildCreditConversions : [])
-        .filter((conversion) => conversion.creditItemHrid === creditItemHrid)
-        .map((conversion) => ({
-          itemHrid: detail.itemHrid || detail.hrid || itemKey,
-          itemName: detail.name || detail.itemHrid || detail.hrid || itemKey,
-          creditItemHrid: conversion.creditItemHrid,
-          itemCount: conversion.itemCount,
-          creditCount: conversion.creditCount
-        }))
-        .filter(
-          (conversion) =>
-            conversion.itemHrid && positiveInteger(conversion.itemCount) && positiveInteger(conversion.creditCount)
-        )
-    );
+    if (!itemDetails || typeof itemDetails !== "object") return [];
+    let byCredit = conversionsCache.get(itemDetails);
+    if (!byCredit) {
+      byCredit = new Map();
+      const details = Array.isArray(itemDetails)
+        ? itemDetails.map((detail) => [detail && (detail.itemHrid || detail.hrid), detail])
+        : Object.entries(itemDetails);
+      for (const [itemKey, detail] of details) {
+        const list = detail && Array.isArray(detail.guildCreditConversions) ? detail.guildCreditConversions : null;
+        if (!list || !list.length) continue;
+        const itemHrid = detail.itemHrid || detail.hrid || itemKey;
+        if (!itemHrid) continue;
+        const itemName = detail.name || itemHrid;
+        for (const conversion of list) {
+          if (
+            !conversion ||
+            !conversion.creditItemHrid ||
+            !positiveInteger(conversion.itemCount) ||
+            !positiveInteger(conversion.creditCount)
+          )
+            continue;
+          let bucket = byCredit.get(conversion.creditItemHrid);
+          if (!bucket) {
+            bucket = [];
+            byCredit.set(conversion.creditItemHrid, bucket);
+          }
+          bucket.push({
+            itemHrid,
+            itemName,
+            creditItemHrid: conversion.creditItemHrid,
+            itemCount: conversion.itemCount,
+            creditCount: conversion.creditCount
+          });
+        }
+      }
+      conversionsCache.set(itemDetails, byCredit);
+    }
+    const cached = byCredit.get(creditItemHrid);
+    return cached ? cached.slice() : [];
   }
 
   // Official buffs use the base value at level 1, then a separate bonus per level.
@@ -1464,8 +1538,20 @@
             merged.set(itemHrid, (merged.get(itemHrid) || 0) + count);
           }
           stepTotals = Array.from(merged.entries()).map(([itemHrid, count]) => ({ itemHrid, count }));
+        } else if (rawStep && typeof rawStep === "object") {
+          const merged = new Map();
+          const add = (itemHrid, count) => {
+            const quantity = Number(count);
+            if (!itemHrid || !Number.isFinite(quantity) || quantity <= 0) return;
+            merged.set(itemHrid, (merged.get(itemHrid) || 0) + quantity);
+          };
+          add("/items/guild_token", rawStep.guildTokenCost);
+          for (const creditCost of rawStep.creditCosts || []) add(creditCost.itemHrid, creditCost.count);
+          stepTotals = [...merged.entries()]
+            .map(([itemHrid, count]) => ({ itemHrid, count }))
+            .sort((left, right) => left.itemHrid.localeCompare(right.itemHrid));
         } else {
-          stepTotals = aggregateGuildBuffLevelCosts(levelCosts, level - 1, level).totals;
+          stepTotals = [];
         }
         return {
           level,

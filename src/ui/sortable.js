@@ -7,16 +7,19 @@
 
   function normalizeOrder(order, allowed, fallback = allowed) {
     const allowedSet = new Set(allowed);
+    const seen = new Set();
     const normalized = [];
-    for (const value of Array.isArray(order) ? order : []) {
-      if (allowedSet.has(value) && !normalized.includes(value)) normalized.push(value);
-    }
-    for (const value of fallback) {
-      if (allowedSet.has(value) && !normalized.includes(value)) normalized.push(value);
-    }
-    for (const value of allowed) {
-      if (!normalized.includes(value)) normalized.push(value);
-    }
+    const append = (list, filterAllowed) => {
+      for (const value of list) {
+        if ((!filterAllowed || allowedSet.has(value)) && !seen.has(value)) {
+          seen.add(value);
+          normalized.push(value);
+        }
+      }
+    };
+    if (Array.isArray(order)) append(order, true);
+    append(fallback, true);
+    append(allowed, false);
     return normalized;
   }
 
@@ -65,7 +68,37 @@
     const ownerWindow = ownerDocument && ownerDocument.defaultView;
     let drag = null;
     let suppressClick = false;
+    let suppressClickTimer = null;
+    let dragListenersAttached = false;
     root.querySelectorAll(containerSelector).forEach((container) => container.classList.add(`mwi-sort-axis-${axis}`));
+
+    function attachDragListeners() {
+      if (dragListenersAttached) return;
+      dragListenersAttached = true;
+      root.addEventListener("pointermove", pointerMove, { passive: false });
+      root.addEventListener("pointerup", pointerUp);
+      root.addEventListener("pointercancel", pointerCancel);
+      root.addEventListener("lostpointercapture", pointerCancel);
+      if (ownerWindow) ownerWindow.addEventListener("blur", windowBlur);
+    }
+
+    function detachDragListeners() {
+      if (!dragListenersAttached) return;
+      dragListenersAttached = false;
+      root.removeEventListener("pointermove", pointerMove);
+      root.removeEventListener("pointerup", pointerUp);
+      root.removeEventListener("pointercancel", pointerCancel);
+      root.removeEventListener("lostpointercapture", pointerCancel);
+      if (ownerWindow) ownerWindow.removeEventListener("blur", windowBlur);
+    }
+
+    function clearSuppressClickTimer() {
+      if (suppressClickTimer !== null) {
+        const clear = ownerWindow?.clearTimeout ? ownerWindow.clearTimeout.bind(ownerWindow) : clearTimeout;
+        clear(suppressClickTimer);
+        suppressClickTimer = null;
+      }
+    }
 
     function sortableItems(container) {
       return Array.from(container.querySelectorAll(itemSelector)).filter((item) => item.parentElement === container);
@@ -73,7 +106,7 @@
 
     function clearMarkers() {
       if (!drag) return;
-      for (const item of sortableItems(drag.container)) {
+      for (const item of drag.items) {
         item.classList.remove("mwi-sort-drop-before", "mwi-sort-drop-after", "mwi-sort-dragging");
         item.style.removeProperty("transform");
         item.style.removeProperty("z-index");
@@ -84,9 +117,18 @@
     function finish(commit) {
       if (!drag) return;
       const finished = drag;
+      detachDragListeners();
       clearMarkers();
       drag = null;
-      if (commit && finished.dragging) suppressClick = true;
+      if (commit && finished.dragging) {
+        suppressClick = true;
+        clearSuppressClickTimer();
+        const schedule = ownerWindow?.setTimeout ? ownerWindow.setTimeout.bind(ownerWindow) : setTimeout;
+        suppressClickTimer = schedule(() => {
+          suppressClickTimer = null;
+          suppressClick = false;
+        }, 0);
+      }
       if (commit && finished.dragging && finished.toIndex !== finished.fromIndex && typeof onCommit === "function") {
         onCommit({
           key: finished.key,
@@ -97,24 +139,23 @@
       }
     }
 
-    function indexAtPointer(items, coordinate) {
-      let insertionIndex = items.length;
-      for (let index = 0; index < items.length; index += 1) {
-        const rect = items[index].getBoundingClientRect();
+    function updateDropTarget(event) {
+      const items = drag.items;
+      const candidates = drag.candidates;
+      const scrollContainer = drag.scrollContainer;
+      const coordinate = axis === "x" ? event.clientX : event.clientY;
+      // Batch all layout reads before any style or class writes to avoid reflow thrashing.
+      let insertionIndex = candidates.length;
+      for (let index = 0; index < candidates.length; index += 1) {
+        const rect = candidates[index].getBoundingClientRect();
         const midpoint = axis === "x" ? rect.left + rect.width / 2 : rect.top + rect.height / 2;
         if (coordinate < midpoint) {
           insertionIndex = index;
           break;
         }
       }
-      return insertionIndex;
-    }
+      const scrollRect = scrollContainer.getBoundingClientRect();
 
-    function updateDropTarget(event) {
-      const items = sortableItems(drag.container);
-      const candidates = items.filter((item) => item !== drag.item);
-      const coordinate = axis === "x" ? event.clientX : event.clientY;
-      const insertionIndex = indexAtPointer(candidates, coordinate);
       const toIndex = Math.max(0, Math.min(items.length - 1, insertionIndex));
       drag.toIndex = toIndex;
       for (const item of items) item.classList.remove("mwi-sort-drop-before", "mwi-sort-drop-after");
@@ -128,15 +169,11 @@
       drag.item.style.transform = axis === "x" ? `translateX(${delta}px)` : `translateY(${delta}px)`;
       drag.item.style.zIndex = "8";
 
-      const scrollContainer =
-        (scrollContainerSelector && drag.container.closest(scrollContainerSelector)) ||
-        (axis === "y" ? root : drag.container);
-      const rect = scrollContainer.getBoundingClientRect();
       const edge = 36;
       const scrollDelta =
-        coordinate < (axis === "x" ? rect.left : rect.top) + edge
+        coordinate < (axis === "x" ? scrollRect.left : scrollRect.top) + edge
           ? -12
-          : coordinate > (axis === "x" ? rect.right : rect.bottom) - edge
+          : coordinate > (axis === "x" ? scrollRect.right : scrollRect.bottom) - edge
             ? 12
             : 0;
       if (scrollDelta && typeof scrollContainer.scrollBy === "function") {
@@ -156,11 +193,16 @@
       const items = sortableItems(container);
       const fromIndex = items.indexOf(item);
       if (fromIndex < 0 || items.length < 2) return;
+      const scrollContainer =
+        (scrollContainerSelector && container.closest(scrollContainerSelector)) || (axis === "y" ? root : container);
       drag = {
         pointerId: event.pointerId,
         handle,
         item,
         container,
+        items,
+        candidates: items.filter((candidate) => candidate !== item),
+        scrollContainer,
         key: item.dataset.sortKey || "",
         startX: event.clientX,
         startY: event.clientY,
@@ -168,6 +210,7 @@
         toIndex: fromIndex,
         dragging: false
       };
+      attachDragListeners();
     }
 
     function pointerMove(event) {
@@ -226,6 +269,7 @@
     function click(event) {
       if (!suppressClick) return;
       suppressClick = false;
+      clearSuppressClickTimer();
       event.preventDefault();
       event.stopPropagation();
     }
@@ -235,24 +279,17 @@
     }
 
     root.addEventListener("pointerdown", pointerDown);
-    root.addEventListener("pointermove", pointerMove, { passive: false });
-    root.addEventListener("pointerup", pointerUp);
-    root.addEventListener("pointercancel", pointerCancel);
-    root.addEventListener("lostpointercapture", pointerCancel);
     root.addEventListener("keydown", keyDown);
     root.addEventListener("click", click, true);
-    if (ownerWindow) ownerWindow.addEventListener("blur", windowBlur);
     return {
       destroy() {
         finish(false);
+        detachDragListeners();
+        clearSuppressClickTimer();
+        suppressClick = false;
         root.removeEventListener("pointerdown", pointerDown);
-        root.removeEventListener("pointermove", pointerMove);
-        root.removeEventListener("pointerup", pointerUp);
-        root.removeEventListener("pointercancel", pointerCancel);
-        root.removeEventListener("lostpointercapture", pointerCancel);
         root.removeEventListener("keydown", keyDown);
         root.removeEventListener("click", click, true);
-        if (ownerWindow) ownerWindow.removeEventListener("blur", windowBlur);
       }
     };
   }

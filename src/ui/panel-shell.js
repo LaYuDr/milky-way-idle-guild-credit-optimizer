@@ -70,6 +70,16 @@
     } = dependencies;
     const sortableControllers = [];
     const numberStepperCleanups = [];
+    const creditTypeSet = new Set(CREDIT_TYPES.map(([hrid]) => hrid));
+
+    function refreshPriceSensitiveViews(panel) {
+      if (state.activeView === "upgrade") {
+        refreshGuildUpgrade(panel);
+      } else {
+        if (state.activeView === "credit") refreshPanel(panel);
+        if (state.shrineGuideEnabled) refreshGuildUpgrade(panel);
+      }
+    }
 
     const panelViewLabels = {
       upgrade: "shrineUpgrade",
@@ -347,8 +357,7 @@
       state.maxConversionItemUnitPrice = nextValue;
       const persisted = persistPluginUiState();
       setMaxItemUnitPriceError(panel, persisted === false ? "maxItemUnitPriceSaveFailed" : "");
-      refreshPanel(panel);
-      refreshGuildUpgrade(panel);
+      refreshPriceSensitiveViews(panel);
       refreshGuildExchangeAdvisor(true);
       return true;
     }
@@ -648,8 +657,7 @@
         if (!button || button.dataset.priceReference === state.priceReference) return;
         setPriceReference(button.dataset.priceReference);
         updatePriceReferenceButtons(panel);
-        refreshPanel(panel);
-        refreshGuildUpgrade(panel);
+        refreshPriceSensitiveViews(panel);
         refreshGuildExchangeAdvisor();
       });
       updatePriceReferenceButtons(panel);
@@ -802,7 +810,6 @@
           constructionView.setGuildPointHistoryOpen(!disclosure.open);
         const button = event.target.closest("button");
         if (!button) return;
-        const definitions = guildBuildingDefinitions();
         if (button.matches('[data-role="toggle-building-picker"]')) {
           const open = button.getAttribute("aria-expanded") !== "true";
           setGuildBuildingPickerOpen(open);
@@ -811,7 +818,7 @@
         }
         if (button.matches('[data-role="building-tile"]')) {
           const buildingHrid = button.dataset.buildingHrid;
-          const result = addGuildBuildingPlan(definitions, buildingHrid);
+          const result = addGuildBuildingPlan(guildBuildingDefinitions(), buildingHrid);
           if (result.status === "added") {
             refreshConstructionAndFocus(panel, { role: "building-target", buildingHrid });
             return;
@@ -829,6 +836,7 @@
           return;
         }
         if (button.matches('[data-role="adjust-building-target"]')) {
+          const definitions = guildBuildingDefinitions();
           const definition = definitions.find((entry) => entry.hrid === button.dataset.buildingHrid);
           if (!definition) return;
           const existing = state.buildingPlans.find((plan) => plan.buildingHrid === definition.hrid);
@@ -844,7 +852,7 @@
           return;
         }
         if (button.matches('[data-role="remove-building-plan"]')) {
-          const result = removeGuildBuildingPlan(definitions, button.dataset.buildingHrid);
+          const result = removeGuildBuildingPlan(guildBuildingDefinitions(), button.dataset.buildingHrid);
           if (result.status !== "removed") return;
           const neighbor = state.buildingPlans[Math.min(result.removedIndex, state.buildingPlans.length - 1)];
           refreshConstructionAndFocus(
@@ -863,7 +871,7 @@
         }
         if (button.matches('[data-role="toggle-building-steps"]')) {
           const buildingHrid = button.dataset.buildingHrid;
-          const definition = definitions.find((entry) => entry.hrid === buildingHrid);
+          const definition = guildBuildingDefinitions().find((entry) => entry.hrid === buildingHrid);
           if (!definition) return;
           const expanded = toggleGuildBuildingSteps(buildingHrid);
           const group = button.closest(".mwi-construction-group");
@@ -874,9 +882,7 @@
           button.setAttribute(
             "aria-label",
             t(expanded ? "collapseBuildingSteps" : "expandBuildingSteps", {
-              building: definitions.find((entry) => entry.hrid === buildingHrid)?.nameKey
-                ? t(definition.nameKey)
-                : buildingHrid
+              building: definition.nameKey ? t(definition.nameKey) : buildingHrid
             })
           );
           button.setAttribute("title", button.getAttribute("aria-label"));
@@ -979,7 +985,8 @@
           state[key] = !state[key];
           section.dataset.collapsed = String(state[key]);
           tokenToggle.setAttribute("aria-expanded", String(!state[key]));
-          tokenToggle.querySelector(".mwi-collapse-icon").textContent = state[key] ? "▸" : "▾";
+          const icon = tokenToggle.querySelector(".mwi-collapse-icon");
+          if (icon) icon.textContent = state[key] ? "▸" : "▾";
           body.hidden = state[key];
           persistPluginUiState();
           return;
@@ -994,7 +1001,7 @@
         const modeButton = event.target.closest('[data-role="toggle-credit-token-mode"]');
         if (modeButton) {
           const creditItemHrid = modeButton.dataset.creditHrid;
-          if (!CREDIT_TYPES.some(([hrid]) => hrid === creditItemHrid)) return;
+          if (!creditTypeSet.has(creditItemHrid)) return;
           if (state.guildTokenCreditHrids.has(creditItemHrid)) state.guildTokenCreditHrids.delete(creditItemHrid);
           else state.guildTokenCreditHrids.add(creditItemHrid);
           updateGuildTokenCreditPlanButton(panel);
