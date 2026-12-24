@@ -95,7 +95,23 @@ test("语言候选只接受受支持的字符串，并优先使用可见界面�
 });
 
 test("原生侧栏识别中英文标签并拒绝混合语言", () => {
-  assert.deepEqual(sidebarIntegrationApi.SIDEBAR_LABELS["zh-CN"], ["库存", "装备", "技能", "房屋", "配装", "收获"]);
+  assert.deepEqual(sidebarIntegrationApi.SIDEBAR_LABELS["zh-CN"], [
+    "库存",
+    "装备",
+    "技能",
+    "护符",
+    "配装",
+    "房屋",
+    "收获",
+    "护身符",
+    "符咒",
+    "庫存",
+    "裝備",
+    "護符",
+    "護身符",
+    "配裝",
+    "收穫"
+  ]);
   assert.equal(sidebarIntegrationApi.sidebarLocale(["库存", "装备", "技能", "房屋"]), "zh-CN");
   assert.equal(sidebarIntegrationApi.sidebarLocale(["Inventory", "Equipment", "Skills", "House"]), "en");
   assert.equal(sidebarIntegrationApi.sidebarLocale(["库存", "Inventory"]), null);

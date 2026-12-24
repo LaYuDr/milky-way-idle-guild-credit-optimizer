@@ -491,3 +491,14 @@ test("a disconnected panel is restored even if the mutation target is unrelated"
   assert.equal(state.panel.isConnected, true);
   assert.ok(calls.observes > before);
 });
+
+test("watch(null) does not throw when document.documentElement is null at document-start", () => {
+  const { fixture, controller, windowRef, calls } = controllerFixture();
+  windowRef.document.documentElement = null;
+  fixture.found = null;
+  assert.doesNotThrow(() => controller.refresh());
+  assert.equal(calls.observes, 0);
+  windowRef.document.documentElement = {};
+  assert.doesNotThrow(() => controller.refresh());
+  assert.ok(calls.observes > 0);
+});

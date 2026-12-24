@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.92] - 2026-12-24
+
+### Changed
+
+- 修复游戏新版角色管理页签改为 Talismans 及配装角标导致公会助手入口页签不显示的问题，补充多语言与结构兜底、document-start 容错及沙箱全局读取兼容，同步最新游戏数据读取模块。
+
 ## [1.2.91] - 2026-12-17
 
 ### Changed

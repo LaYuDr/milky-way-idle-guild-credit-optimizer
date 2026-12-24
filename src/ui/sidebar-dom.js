@@ -6,22 +6,122 @@
   "use strict";
 
   const SIDEBAR_LABELS = {
-    "zh-CN": ["库存", "装备", "技能", "房屋", "配装", "收获"],
-    en: ["Inventory", "Equipment", "Skills", "House", "Loadout", "Loadouts", "Harvest", "Gathering"]
+    "zh-CN": [
+      "库存",
+      "装备",
+      "技能",
+      "护符",
+      "配装",
+      "房屋",
+      "收获",
+      "护身符",
+      "符咒",
+      "庫存",
+      "裝備",
+      "護符",
+      "護身符",
+      "配裝",
+      "收穫"
+    ],
+    en: [
+      "Inventory",
+      "Equipment",
+      "Abilities",
+      "Talismans",
+      "Loadouts",
+      "Loadout",
+      "Skills",
+      "House",
+      "Harvest",
+      "Gathering"
+    ]
   };
-  const EXPECTED_LABELS = new Set(Object.values(SIDEBAR_LABELS).flat());
+  const OTHER_LOCALE_LABELS = [
+    "Inventario",
+    "Equipo",
+    "Habilidades",
+    "Casa",
+    "Equipamientos",
+    "Inventaire",
+    "Équipement",
+    "Capacités",
+    "Maison",
+    "Tenues",
+    "所持品",
+    "装備",
+    "アビリティ",
+    "ハウス",
+    "ロードアウト",
+    "인벤토리",
+    "장비",
+    "어빌리티",
+    "하우스",
+    "로드아웃",
+    "Inventário",
+    "Equipamento",
+    "Técnicas",
+    "Инвентарь",
+    "Снаряжение",
+    "Умения",
+    "Дом",
+    "Сборки"
+  ];
+  const EXPECTED_LABELS = new Set([...Object.values(SIDEBAR_LABELS).flat(), ...OTHER_LOCALE_LABELS]);
   const TAB_BAR_SELECTOR =
-    '[role="tablist"],.MuiTabs-flexContainer,[class*="TabsComponent_tabsContainer"],[class*="TabsComponent_tabList"]';
+    '[role="tablist"],.MuiTabs-flexContainer,[class*="TabsComponent_tabsContainer"],[class*="TabsComponent_tabList"],[class*="CharacterManagement_"]';
   const MAX_SIDEBAR_ANCESTORS = 12;
 
+  function classNameOf(node) {
+    return typeof node?.className === "string" ? node.className : String(node?.getAttribute?.("class") || "");
+  }
+
+  function isBadgeNode(node) {
+    return /(?:^|\s)MuiBadge-badge(?:\s|$)|TabsComponent_badgeGroup|BadgeChip/.test(classNameOf(node));
+  }
+
+  function extractTabText(node) {
+    if (!node) return "";
+    if (node.nodeType === 3) return String(node.nodeValue ?? node.textContent ?? "");
+    if (isBadgeNode(node)) return "";
+    const childNodes = node.childNodes;
+    if (childNodes && childNodes.length > 0) {
+      let text = "";
+      for (let index = 0; index < childNodes.length; index += 1) {
+        text += extractTabText(childNodes[index]);
+      }
+      return text;
+    }
+    return String(node.textContent ?? node.innerText ?? "");
+  }
+
   function labelForTab(tab) {
-    return String(tab.textContent ?? tab.innerText ?? "")
-      .replaceAll("\n", "")
+    return extractTabText(tab)
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/\s*\d+\+?$/, "")
       .trim();
   }
 
   function isPanelHost(node) {
-    return /tabPanelsContainer/.test(String(node?.className || ""));
+    return /tabPanelsContainer/.test(classNameOf(node));
+  }
+
+  function isCharacterManagementTabBar(tabBar) {
+    let current = tabBar;
+    for (let depth = 0; depth < MAX_SIDEBAR_ANCESTORS; depth += 1) {
+      const parent = current?.parentElement;
+      if (!parent || /^(BODY|HTML|MAIN)$/.test(parent.tagName || "") || isPanelHost(parent)) return false;
+      if (/CharacterManagement_/.test(classNameOf(parent))) return true;
+      current = parent;
+    }
+    return false;
+  }
+
+  function isTabLikeElement(node) {
+    if (!node) return false;
+    if (node.tagName === "BUTTON") return true;
+    if (node.getAttribute?.("role") === "tab") return true;
+    return /(?:^|\s)MuiTab-root(?:\s|$)/.test(classNameOf(node));
   }
 
   function containsNativeTabBar(node) {
@@ -65,7 +165,7 @@
 
   function nativeTabs(tabBar) {
     const children = tabBar?.children;
-    if (!children || children.length < 4) return [];
+    if (!children || children.length < 2) return [];
     const recognized = [];
     for (let index = 0; index < children.length; index += 1) {
       const element = children[index];
@@ -85,26 +185,56 @@
     let bestIntegration = null;
     const visited = new Set();
     function inspect(candidate) {
-      if (visited.has(candidate)) return;
+      if (!candidate || visited.has(candidate) || isPanelHost(candidate)) return;
       visited.add(candidate);
       const recognized = nativeTabs(candidate);
-      if (recognized.length < 4) return;
+      const inCharacterManagement = isCharacterManagementTabBar(candidate);
+      const tabLike = inCharacterManagement ? Array.from(candidate.children || []).filter(isTabLikeElement) : [];
+      const valid = inCharacterManagement
+        ? (candidate.children?.length || 0) >= 3 && (recognized.length >= 2 || tabLike.length >= 3)
+        : recognized.length >= 4;
+      if (!valid) return;
       const panelHost = findPanelHost(candidate);
       if (!panelHost) return;
-      const detectedLocale = sidebarLocale(recognized.map((tab) => tab.label));
+      const detectedLocale = sidebarLocale(
+        recognized.length ? recognized.map((tab) => tab.label) : Array.from(candidate.children || [], labelForTab)
+      );
       const prototypeLabels =
-        (detectedLocale || preferredLocale) === "zh-CN" ? ["库存", "Inventory"] : ["Inventory", "库存"];
-      const prototype = recognized.find((tab) => prototypeLabels.includes(tab.label)) || recognized[0];
+        (detectedLocale || preferredLocale) === "zh-CN" ? ["库存", "庫存", "Inventory"] : ["Inventory", "库存", "庫存"];
+      const tabPrototype =
+        recognized.find((tab) => prototypeLabels.includes(tab.label))?.element ||
+        recognized[0]?.element ||
+        tabLike[0] ||
+        candidate.children[0];
+      if (!tabPrototype) return;
       const integration = {
         tabBar: candidate,
-        tabPrototype: prototype.element,
+        tabPrototype,
         panelHost,
         detectedLocale,
-        score: (visibleTabBar(candidate) ? 1000 : 0) + recognized.length
+        score: (visibleTabBar(candidate) ? 1000 : 0) + (inCharacterManagement ? 100 : 0) + recognized.length
       };
       if (!bestIntegration || integration.score > bestIntegration.score) bestIntegration = integration;
     }
-    for (const candidate of documentRef.querySelectorAll?.(TAB_BAR_SELECTOR) || []) inspect(candidate);
+    function inspectCharacterManagementDescendants(anchor) {
+      const stack = Array.from(anchor?.children || []).reverse();
+      while (stack.length) {
+        const current = stack.pop();
+        if (!current || isPanelHost(current)) continue;
+        inspect(current);
+        const children = current.children;
+        if (!children) continue;
+        for (let index = children.length - 1; index >= 0; index -= 1) {
+          stack.push(children[index]);
+        }
+      }
+    }
+    for (const candidate of documentRef.querySelectorAll?.(TAB_BAR_SELECTOR) || []) {
+      inspect(candidate);
+      if (/CharacterManagement_/.test(classNameOf(candidate))) {
+        inspectCharacterManagementDescendants(candidate);
+      }
+    }
     if (bestIntegration?.score >= 1000) return bestIntegration;
     // Older layouts and startup fixtures may not expose tab roles or MUI
     // classes. Keep a recovery scan, including when targeted layouts are hidden.

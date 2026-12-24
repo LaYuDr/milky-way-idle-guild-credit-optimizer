@@ -1,31 +1,33 @@
 (function () {
   "use strict";
-  const core = window.MwiGuildCreditCore;
-  const marketDataApi = window.MwiGuildCreditMarketData;
-  const itemNameCatalogApi = window.MwiGuildCreditItemNameCatalog;
-  const releaseInfoApi = window.MwiGuildCreditReleaseInfo;
-  const localizationApi = window.MwiGuildCreditLocalization;
-  const buildingDataApi = window.MwiGuildBuildingData;
-  const shrineGuideApi = window.MwiGuildCreditShrineGuide;
-  const configApi = window.MwiGuildCreditConfig;
-  const storageApi = window.MwiGuildCreditStorage;
-  const schedulerApi = window.MwiGuildCreditScheduler;
-  const gameStateApi = window.MwiGuildCreditGameState;
-  const gameDataApi = window.MwiGuildCreditGameData;
-  const domApi = window.MwiGuildCreditDom;
-  const sidebarIntegrationApi = window.MwiGuildCreditSidebarIntegration;
-  const sortableApi = window.MwiGuildCreditSortable;
-  const stylesApi = window.MwiGuildCreditStyles;
-  const constructionViewApi = window.MwiGuildCreditConstructionView;
-  const upgradeViewApi = window.MwiGuildCreditUpgradeView;
-  const settingsViewApi = window.MwiGuildCreditSettingsView;
-  const storageTransferViewApi = window.MwiGuildStorageTransferView;
-  const shrineGuideUiApi = window.MwiGuildCreditShrineGuideUi;
-  const exchangeAdvisorApi = window.MwiGuildCreditExchangeAdvisor;
-  const panelShellApi = window.MwiGuildCreditPanelShell;
-  const trialHistoryApi = window.MwiGuildTrialHistory;
-  const trialHistoryViewApi = window.MwiGuildTrialHistoryView;
-  const creditViewApi = window.MwiGuildCreditCreditView;
+  const runtimeRoot = typeof globalThis !== "undefined" ? globalThis : window;
+  const readGlobal = (name) => runtimeRoot[name] || window[name];
+  const core = readGlobal("MwiGuildCreditCore");
+  const marketDataApi = readGlobal("MwiGuildCreditMarketData");
+  const itemNameCatalogApi = readGlobal("MwiGuildCreditItemNameCatalog");
+  const releaseInfoApi = readGlobal("MwiGuildCreditReleaseInfo");
+  const localizationApi = readGlobal("MwiGuildCreditLocalization");
+  const buildingDataApi = readGlobal("MwiGuildBuildingData");
+  const shrineGuideApi = readGlobal("MwiGuildCreditShrineGuide");
+  const configApi = readGlobal("MwiGuildCreditConfig");
+  const storageApi = readGlobal("MwiGuildCreditStorage");
+  const schedulerApi = readGlobal("MwiGuildCreditScheduler");
+  const gameStateApi = readGlobal("MwiGuildCreditGameState");
+  const gameDataApi = readGlobal("MwiGuildCreditGameData");
+  const domApi = readGlobal("MwiGuildCreditDom");
+  const sidebarIntegrationApi = readGlobal("MwiGuildCreditSidebarIntegration");
+  const sortableApi = readGlobal("MwiGuildCreditSortable");
+  const stylesApi = readGlobal("MwiGuildCreditStyles");
+  const constructionViewApi = readGlobal("MwiGuildCreditConstructionView");
+  const upgradeViewApi = readGlobal("MwiGuildCreditUpgradeView");
+  const settingsViewApi = readGlobal("MwiGuildCreditSettingsView");
+  const storageTransferViewApi = readGlobal("MwiGuildStorageTransferView");
+  const shrineGuideUiApi = readGlobal("MwiGuildCreditShrineGuideUi");
+  const exchangeAdvisorApi = readGlobal("MwiGuildCreditExchangeAdvisor");
+  const panelShellApi = readGlobal("MwiGuildCreditPanelShell");
+  const trialHistoryApi = readGlobal("MwiGuildTrialHistory");
+  const trialHistoryViewApi = readGlobal("MwiGuildTrialHistoryView");
+  const creditViewApi = readGlobal("MwiGuildCreditCreditView");
   if (
     !core ||
     !marketDataApi ||
@@ -56,7 +58,7 @@
   )
     return;
   const pageWindow = typeof unsafeWindow === "undefined" ? window : unsafeWindow;
-  const PLUGIN_VERSION = String(window.MwiGuildCreditVersion || "0.0.0");
+  const PLUGIN_VERSION = String(readGlobal("MwiGuildCreditVersion") || "0.0.0");
   const {
     UPDATE_SOURCES,
     FALLBACK_INSTALL_URL,
@@ -364,7 +366,7 @@
       }
       candidates.push(pageWindow.localStorage && pageWindow.localStorage.getItem("i18nextLng"));
     } catch (_) {}
-    candidates.push(document.documentElement.lang);
+    candidates.push(document.documentElement?.lang);
     return localizationApi.resolveLocaleCandidates(candidates, "zh-CN");
   }
 
@@ -734,8 +736,9 @@
   } = upgradeView;
 
   let disposeUpgradePlanning = null;
-  if (window.MwiGuildUpgradePlanning) {
-    const planningProvider = window.MwiGuildUpgradePlanning.create({
+  const upgradePlanningApi = readGlobal("MwiGuildUpgradePlanning");
+  if (upgradePlanningApi) {
+    const planningProvider = upgradePlanningApi.create({
       core,
       capture: upgradeView.captureUpgradePlanning,
       owner: () => state.planningCharacterId,
@@ -743,7 +746,7 @@
       hostname: pageWindow.location.hostname,
       version: PLUGIN_VERSION
     });
-    disposeUpgradePlanning = window.MwiGuildUpgradePlanning.install(pageWindow, planningProvider);
+    disposeUpgradePlanning = upgradePlanningApi.install(pageWindow, planningProvider);
   }
 
   const storageTransferView = storageTransferViewApi.create({
@@ -850,12 +853,12 @@
     escapeHtml,
     pluginStorage,
     trialHistoryApi,
-    playerViewApi: window.MwiGuildTrialPlayerView,
+    playerViewApi: readGlobal("MwiGuildTrialPlayerView"),
     sortableApi,
-    screenshotApi: window.MwiGuildTrialScreenshot,
-    profileReaderApi: window.MwiGuildProfileReader,
-    profileTooltipApi: window.MwiGuildProfileTooltip,
-    shrineEffects: window.MwiGuildShrineEffects.createFormatter({ core, t, ui }),
+    screenshotApi: readGlobal("MwiGuildTrialScreenshot"),
+    profileReaderApi: readGlobal("MwiGuildProfileReader"),
+    profileTooltipApi: readGlobal("MwiGuildProfileTooltip"),
+    shrineEffects: readGlobal("MwiGuildShrineEffects").createFormatter({ core, t, ui }),
     guildBuffEntries,
     resolveItemName,
     getBridge: () => window.__mwiGuildCreditBridge,
@@ -1087,5 +1090,6 @@
   document.addEventListener("visibilitychange", flushMarketStorage);
   if (document.body) startGuildExchangeAdvisor();
   else document.addEventListener("DOMContentLoaded", startGuildExchangeAdvisor, { once: true });
-  sidebarController.start();
+  if (document.documentElement) sidebarController.start();
+  else document.addEventListener("DOMContentLoaded", () => sidebarController.start(), { once: true });
 })();

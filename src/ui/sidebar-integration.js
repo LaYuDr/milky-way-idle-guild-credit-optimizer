@@ -164,12 +164,13 @@
         if (found) interaction.enableSidebarTabWheelScrolling(found.tabBar);
       }
       integration = found;
-      const root = found?.panelHost.parentElement?.parentElement || documentRef.documentElement;
-      if (reconciling || observedRoot === root) return;
+      const docRoot = documentRef.documentElement;
+      const root = found?.panelHost.parentElement?.parentElement || docRoot;
+      if (reconciling || !docRoot || !root || observedRoot === root) return;
       observer?.disconnect();
       observedRoot = root;
       observer ||= new windowRef.MutationObserver(mutations);
-      observer.observe(documentRef.documentElement, { childList: true, subtree: true });
+      observer.observe(docRoot, { childList: true, subtree: true });
       observer.observe(root, {
         childList: true,
         subtree: true,
