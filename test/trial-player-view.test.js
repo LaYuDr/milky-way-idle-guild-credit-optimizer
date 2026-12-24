@@ -94,6 +94,7 @@ test("资料装备使用游戏槽位，双手装备占主手，未知和重复�
   const equipment = {
     a: { itemHrid: "/items/a", itemLocationHrid: "/item_locations/two_hand", enhancementLevel: 11 },
     b: { itemHrid: "/items/b", itemLocationHrid: "/item_locations/feet" },
+    e: { itemHrid: "/items/belt_item", itemLocationHrid: "/item_locations/belt" },
     "/item_locations/milking_tool": { itemHrid: "/items/brush" },
     c: { itemHrid: "/items/c" },
     d: { itemHrid: "/items/d", itemLocationHrid: "/item_locations/feet" },
@@ -101,12 +102,16 @@ test("资料装备使用游戏槽位，双手装备占主手，未知和重复�
   };
   const before = JSON.stringify(equipment);
   const { slots, extras } = equipmentLayout(equipment);
-  assert.equal(slots.length, 24);
+  assert.equal(slots.length, 25);
   assert.deepEqual(
     slots.find((slot) => slot.key === "main_hand"),
     { key: "main_hand", row: 2, column: 1, item: equipment.a }
   );
   assert.equal(slots.find((slot) => slot.key === "feet").row, 4);
+  assert.deepEqual(
+    slots.find((slot) => slot.key === "belt"),
+    { key: "belt", row: 4, column: 3, item: equipment.e }
+  );
   assert.equal(slots.find((slot) => slot.key === "milking_tool").row, 7);
   assert.equal(slots.find((slot) => slot.key === "milking_tool").item, equipment["/item_locations/milking_tool"]);
   assert.deepEqual(extras, [equipment.c, equipment.d]);
@@ -119,7 +124,7 @@ test("槽位缺失时可用官方物品类型补位，空槽位仍保留", () =>
     { "/items/gloves": { equipmentDetail: { type: "/equipment_types/hands" } } }
   );
   assert.equal(slots.find((slot) => slot.key === "hands").item, item);
-  assert.equal(slots.filter((slot) => !slot.item).length, 23);
+  assert.equal(slots.filter((slot) => !slot.item).length, 24);
   assert.equal(extras.length, 0);
 });
 
@@ -513,4 +518,67 @@ test("原生名字样式发现支持嵌套规则，跨域样式读取失败可�
     ]
   });
   assert.equal(classes.get("fancy_blue"), "CharacterName_fancy_blue__Ab-12");
+});
+
+test("装备区域渲染腰带空槽与 slottedTalismans 符石列表，缺失回退并转义输入", () => {
+  const { createRenderer } = require("../src/ui/trial-player-view.js");
+  const { createLocalizer } = require("../src/localization.js");
+  const escapeHtml = (value) =>
+    String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  const { t } = createLocalizer("zh-CN");
+  const renderer = createRenderer({
+    t,
+    escapeHtml,
+    trialHistoryApi: require("../src/trial-history.js"),
+    getBridge: () => ({}),
+    isScreenshotMode: () => true,
+    formatMemberName: (member) => member.name,
+    profileIcon: () => "",
+    resolveItemName: (hrid) => hrid
+  });
+  const html = renderer.render({
+    member: { id: "1", name: "Player" },
+    weeks: [],
+    profileState: {
+      status: "ready",
+      profile: {
+        wearableItemMap: {},
+        slottedTalismans: [
+          {
+            slotIndex: 2,
+            talismanTypeHrid: "/talisman_types/combat",
+            modifiers: [{ hrid: "/talisman_modifiers/melee_damage", grade: 5 }]
+          },
+          {
+            slotIndex: 1,
+            talismanTypeHrid: '/talisman_types/<img src=x onerror="1">',
+            talismanModifiers: [{ modifierHrid: "/talisman_modifiers/<script>bad<script>", tier: 3 }]
+          },
+          {
+            slotIndex: 3,
+            talismanTypeHrid: "/talisman_types/skilling",
+            modifiers: []
+          }
+        ]
+      }
+    }
+  });
+  assert.ok(html.includes('data-equipment-slot="belt" style="grid-row:4;grid-column:3"><span>腰带</span>'));
+  assert.ok(html.includes("data-trial-profile-talismans"));
+  assert.ok(html.includes("<h4>符石</h4>"));
+  assert.ok(html.indexOf('data-trial-talisman-slot="1"') < html.indexOf('data-trial-talisman-slot="2"'));
+  assert.ok(html.includes("melee_damage G5"));
+  assert.ok(
+    html.includes('<div data-trial-talisman-slot="3"><dt><span>#3 · skilling</span></dt><dd>skilling</dd></div>')
+  );
+  assert.ok(!html.includes("<script>"));
+  assert.ok(!html.includes("<img "));
+  assert.ok(html.includes("&lt;script&gt;"));
+
+  const emptyHtml = renderer.render({
+    member: { id: "1", name: "Player" },
+    weeks: [],
+    profileState: { status: "ready", profile: { wearableItemMap: {}, slottedTalismans: [] } }
+  });
+  assert.ok(!emptyHtml.includes("data-trial-profile-talismans"));
 });

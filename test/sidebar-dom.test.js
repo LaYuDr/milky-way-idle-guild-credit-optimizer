@@ -452,3 +452,24 @@ test("does not match a nested tab bar inside TabsComponent_tabPanelsContainer un
   doc.body.append(outer);
   assert.equal(sidebarDom.findSidebarIntegration(doc, "zh-CN"), null);
 });
+
+test("recognizes 符石 as a Simplified Chinese sidebar tab label", () => {
+  assert.ok(sidebarDom.SIDEBAR_LABELS["zh-CN"].includes("符石"));
+  const doc = createDocument();
+  const container = doc.createElement("div");
+  const panelHost = doc.createElement("section");
+  panelHost.className = "TabsComponent_tabPanelsContainer__fixture";
+  const tabBar = doc.createElement("nav");
+  tabBar.setAttribute("role", "tablist");
+  for (const label of ["库存", "装备", "符石", "配装"]) {
+    const tab = doc.createElement("button");
+    tab.textContent = label;
+    tabBar.append(tab);
+  }
+  container.append(tabBar, panelHost);
+  doc.body.append(container);
+  const integration = sidebarDom.findSidebarIntegration(doc, "en");
+  assert.equal(integration.tabBar, tabBar);
+  assert.equal(integration.panelHost, panelHost);
+  assert.equal(integration.detectedLocale, "zh-CN");
+});

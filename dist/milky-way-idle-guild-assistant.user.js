@@ -2,7 +2,7 @@
 // @name         公会助手
 // @name:en      Milky Way Idle Guild Assistant
 // @namespace    https://www.milkywayidle.com/
-// @version      1.2.92
+// @version      1.2.93
 // @author       柆雨
 // @license      MIT
 // @homepageURL  https://github.com/LaYuDr/milky-way-idle-guild-credit-optimizer
@@ -19,7 +19,7 @@
 // ==/UserScript==
 
 // MWI_GUILD_CREDIT_RUNTIME
-window.MwiGuildCreditVersion = "1.2.92";
+window.MwiGuildCreditVersion = "1.2.93";
 
 // SOURCE: src/vendor/lz-string.js
 /*
@@ -6045,6 +6045,7 @@ window.MwiGuildCreditVersion = "1.2.92";
       trialSlot_pouch: "收纳袋",
       trialSlot_ring: "戒指",
       trialSlot_feet: "脚部",
+      trialSlot_belt: "腰带",
       trialSlot_charm: "护符",
       trialSlot_milking_tool: "挤奶",
       trialSlot_foraging_tool: "采摘",
@@ -6057,6 +6058,7 @@ window.MwiGuildCreditVersion = "1.2.92";
       trialSlot_alchemy_tool: "炼金",
       trialSlot_enhancing_tool: "强化",
       trialProfileAbilities: "技能配置",
+      trialProfileTalismans: "符石",
       trialProfileActivity: "当前活动",
       trialProfilePresence: "在线状态",
       trialProfileObservation: "活动与在线状态以最近读取的资料为准。",
@@ -6936,6 +6938,7 @@ window.MwiGuildCreditVersion = "1.2.92";
       trialSlot_pouch: "Pouch",
       trialSlot_ring: "Ring",
       trialSlot_feet: "Feet",
+      trialSlot_belt: "Belt",
       trialSlot_charm: "Charm",
       trialSlot_milking_tool: "Milking",
       trialSlot_foraging_tool: "Foraging",
@@ -6948,6 +6951,7 @@ window.MwiGuildCreditVersion = "1.2.92";
       trialSlot_alchemy_tool: "Alchemy",
       trialSlot_enhancing_tool: "Enhancing",
       trialProfileAbilities: "Abilities",
+      trialProfileTalismans: "Talismans",
       trialProfileActivity: "Current activity",
       trialProfilePresence: "Online status",
       trialProfileObservation: "Activity and online status reflect the last profile read.",
@@ -12120,6 +12124,7 @@ window.MwiGuildCreditVersion = "1.2.92";
       "收获",
       "护身符",
       "符咒",
+      "符石",
       "庫存",
       "裝備",
       "護符",
@@ -14373,6 +14378,9 @@ window.MwiGuildCreditVersion = "1.2.92";
         #mwi-credit-optimizer .mwi-trial-slot-label{padding:3px;font-size:12px;text-align:center}
         #mwi-credit-optimizer .mwi-trial-equipment-extra{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-top:8px}
         #mwi-credit-optimizer .mwi-trial-profile-abilities{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin-top:12px}
+        #mwi-credit-optimizer .mwi-trial-profile-talismans{margin-top:12px}
+        #mwi-credit-optimizer .mwi-trial-profile-talismans h4{margin:0 0 4px;font-size:13px;color:var(--trial-accent)}
+        #mwi-credit-optimizer .mwi-trial-profile-talismans dd{max-width:none;text-align:right}
         .mwi-trial-profile-tooltip{position:fixed;z-index:2147483647;box-sizing:border-box;width:max-content;max-width:min(420px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:10px 12px;border-radius:5px;background:#b6bfe5;color:#10121b;font:14px/1.45 system-ui,-apple-system,"Microsoft YaHei",sans-serif;white-space:pre-line;overflow-wrap:anywhere;box-shadow:0 6px 20px #0005}
         #mwi-credit-optimizer .mwi-trial-ability-slot,#mwi-credit-optimizer .mwi-trial-skill-slot{border-color:transparent}
         @container mwi-trials (max-width:760px){
@@ -15909,6 +15917,7 @@ window.MwiGuildCreditVersion = "1.2.92";
     ["pouch", 3, 3],
     ["ring", 3, 5],
     ["feet", 4, 2],
+    ["belt", 4, 3],
     ["charm", 4, 5],
     ["milking_tool", 7, 1],
     ["foraging_tool", 7, 2],
@@ -16110,6 +16119,50 @@ window.MwiGuildCreditVersion = "1.2.92";
         })
         .join("")}</div>`;
     }
+    function talismansMarkup(profile) {
+      if (!Array.isArray(profile?.slottedTalismans) || !profile.slottedTalismans.length) return "";
+      const rows = profile.slottedTalismans
+        .map((item, index) => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+          const slotNum = Number(item.slotIndex);
+          const slot = Number.isInteger(slotNum) && slotNum > 0 ? slotNum : index + 1;
+          const rawMods = Array.isArray(item.modifiers)
+            ? item.modifiers
+            : Array.isArray(item.talismanModifiers)
+              ? item.talismanModifiers
+              : [];
+          const mods = rawMods
+            .map((mod) => {
+              const hrid =
+                typeof mod?.hrid === "string"
+                  ? mod.hrid
+                  : typeof mod?.modifierHrid === "string"
+                    ? mod.modifierHrid
+                    : typeof mod?.talismanModifierHrid === "string"
+                      ? mod.talismanModifierHrid
+                      : "";
+              const trimmed = hrid.trim();
+              if (!trimmed) return "";
+              const name = label(trimmed);
+              const gradeNum = Number(mod?.grade ?? mod?.tier);
+              const grade = Number.isFinite(gradeNum) && gradeNum > 0 ? ` G${Math.floor(gradeNum)}` : "";
+              return `${name}${grade}`;
+            })
+            .filter(Boolean);
+          const typeText = typeof item.talismanTypeHrid === "string" ? suffix(item.talismanTypeHrid.trim()) : "";
+          const summary = mods.length ? mods.join(" · ") : typeText || "—";
+          return { slot, typeText, summary };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.slot - b.slot);
+      if (!rows.length) return "";
+      return `<div class="mwi-trial-profile-talismans" data-trial-profile-talismans><h4>${e(t("trialProfileTalismans"))}</h4><dl class="mwi-trial-profile-facts">${rows
+        .map(
+          ({ slot, typeText, summary }) =>
+            `<div data-trial-talisman-slot="${e(slot)}"><dt><span>#${e(slot)}${typeText ? ` · ${e(typeText)}` : ""}</span></dt><dd>${e(summary)}</dd></div>`
+        )
+        .join("")}</dl></div>`;
+    }
     function skillsMarkup(skills, roomMap) {
       if (!skills.some((skill) => suffix(skill.skillHrid) !== "total_level")) return "";
       return `<div class="mwi-trial-skill-grid" aria-label="${e(t("trialProfileSkills"))}">${skillLayout(skills)
@@ -16223,7 +16276,7 @@ window.MwiGuildCreditVersion = "1.2.92";
       html += profileSection(
         "equipment",
         "trialProfileEquipment",
-        equipmentMarkup(profile) + abilitiesMarkup(profile),
+        equipmentMarkup(profile) + abilitiesMarkup(profile) + talismansMarkup(profile),
         sectionOpen
       );
       html += profileSection("shrines", "trialProfileShrines", shrineMarkup(profile), sectionOpen);

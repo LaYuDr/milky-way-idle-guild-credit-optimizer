@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.93] - 2026-12-24
+
+### Changed
+
+- 试炼成员装备面板 5 列网格补入新版腰带（`belt`）槽位与中英文标签，新增成员已装配符石（`slottedTalismans`）展示区块，并在侧边栏标签识别中补入官方中文 `"符石"` 标签。
+
 ## [1.2.92] - 2026-12-24
 
 ### Changed

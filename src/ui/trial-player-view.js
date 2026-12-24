@@ -78,6 +78,7 @@
     ["pouch", 3, 3],
     ["ring", 3, 5],
     ["feet", 4, 2],
+    ["belt", 4, 3],
     ["charm", 4, 5],
     ["milking_tool", 7, 1],
     ["foraging_tool", 7, 2],
@@ -279,6 +280,50 @@
         })
         .join("")}</div>`;
     }
+    function talismansMarkup(profile) {
+      if (!Array.isArray(profile?.slottedTalismans) || !profile.slottedTalismans.length) return "";
+      const rows = profile.slottedTalismans
+        .map((item, index) => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+          const slotNum = Number(item.slotIndex);
+          const slot = Number.isInteger(slotNum) && slotNum > 0 ? slotNum : index + 1;
+          const rawMods = Array.isArray(item.modifiers)
+            ? item.modifiers
+            : Array.isArray(item.talismanModifiers)
+              ? item.talismanModifiers
+              : [];
+          const mods = rawMods
+            .map((mod) => {
+              const hrid =
+                typeof mod?.hrid === "string"
+                  ? mod.hrid
+                  : typeof mod?.modifierHrid === "string"
+                    ? mod.modifierHrid
+                    : typeof mod?.talismanModifierHrid === "string"
+                      ? mod.talismanModifierHrid
+                      : "";
+              const trimmed = hrid.trim();
+              if (!trimmed) return "";
+              const name = label(trimmed);
+              const gradeNum = Number(mod?.grade ?? mod?.tier);
+              const grade = Number.isFinite(gradeNum) && gradeNum > 0 ? ` G${Math.floor(gradeNum)}` : "";
+              return `${name}${grade}`;
+            })
+            .filter(Boolean);
+          const typeText = typeof item.talismanTypeHrid === "string" ? suffix(item.talismanTypeHrid.trim()) : "";
+          const summary = mods.length ? mods.join(" · ") : typeText || "—";
+          return { slot, typeText, summary };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.slot - b.slot);
+      if (!rows.length) return "";
+      return `<div class="mwi-trial-profile-talismans" data-trial-profile-talismans><h4>${e(t("trialProfileTalismans"))}</h4><dl class="mwi-trial-profile-facts">${rows
+        .map(
+          ({ slot, typeText, summary }) =>
+            `<div data-trial-talisman-slot="${e(slot)}"><dt><span>#${e(slot)}${typeText ? ` · ${e(typeText)}` : ""}</span></dt><dd>${e(summary)}</dd></div>`
+        )
+        .join("")}</dl></div>`;
+    }
     function skillsMarkup(skills, roomMap) {
       if (!skills.some((skill) => suffix(skill.skillHrid) !== "total_level")) return "";
       return `<div class="mwi-trial-skill-grid" aria-label="${e(t("trialProfileSkills"))}">${skillLayout(skills)
@@ -392,7 +437,7 @@
       html += profileSection(
         "equipment",
         "trialProfileEquipment",
-        equipmentMarkup(profile) + abilitiesMarkup(profile),
+        equipmentMarkup(profile) + abilitiesMarkup(profile) + talismansMarkup(profile),
         sectionOpen
       );
       html += profileSection("shrines", "trialProfileShrines", shrineMarkup(profile), sectionOpen);
