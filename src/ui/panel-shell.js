@@ -38,6 +38,8 @@
       updateGuildTokenCreditPlanButton,
       setGuildTokenBudget,
       setShrineGuideEnabled,
+      triggerShrineStep = () => false,
+      resetShrineStep = () => false,
       guildBuffEntries,
       currentGuildBuffLevel,
       applyGuildShrineTargets,
@@ -549,6 +551,13 @@
           <section class="mwi-shrine-guide-route" data-role="shrine-guide-route" data-active="${String(state.shrineGuideEnabled)}" data-status="inactive" aria-live="polite">
             <button class="mwi-shrine-guide-toggle" data-role="toggle-shrine-guide" type="button" aria-pressed="${String(state.shrineGuideEnabled)}"><span class="mwi-shrine-guide-beacon" aria-hidden="true"></span><span>${escapeHtml(state.shrineGuideEnabled ? t("guideDisable") : t("guideEnable"))}</span></button>
             <span class="mwi-shrine-guide-copy"><strong data-role="shrine-guide-title">${escapeHtml(t("guideReady"))}</strong><small data-role="shrine-guide-detail"></small></span>
+            <div class="mwi-shrine-stepper" data-role="shrine-stepper" hidden>
+              <div class="mwi-shrine-stepper-row">
+                <button class="mwi-shrine-step-btn" data-role="shrine-stepper-action" type="button" disabled>${escapeHtml(t("shrineStepIdle"))}</button>
+                <button class="mwi-shrine-step-reset" data-role="shrine-stepper-reset" type="button" hidden>${escapeHtml(t("shrineStepReset"))}</button>
+              </div>
+              <small class="mwi-shrine-stepper-hint" data-role="shrine-stepper-hint" role="status" aria-live="polite"></small>
+            </div>
           </section>
           ${renderGuildTokenBudgetControl()}
           ${renderGuildTokenCreditPlanToggle()}
@@ -1028,6 +1037,12 @@
       panel
         .querySelector('[data-role="toggle-shrine-guide"]')
         .addEventListener("click", () => setShrineGuideEnabled(panel, !state.shrineGuideEnabled));
+      panel.querySelector('[data-role="shrine-stepper-action"]').addEventListener("click", () => {
+        triggerShrineStep();
+      });
+      panel.querySelector('[data-role="shrine-stepper-reset"]').addEventListener("click", () => {
+        resetShrineStep();
+      });
       const guildTokenBudgetControl = panel.querySelector('[data-role="guild-token-budget-control"]');
       const guildTokenBudgetRange = panel.querySelector('[data-role="guild-token-budget-range"]');
       guildTokenBudgetControl.addEventListener("input", (event) => {

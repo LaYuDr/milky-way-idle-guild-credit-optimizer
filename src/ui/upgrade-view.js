@@ -124,6 +124,17 @@
       return itemNameForMaterial(left.itemHrid).localeCompare(itemNameForMaterial(right.itemHrid), ui().locale);
     }
 
+    function isItemLockedAtZero(itemHrid) {
+      const lockRanges = state.characterItemMarks?.[itemHrid]?.lock;
+      if (!Array.isArray(lockRanges)) return false;
+      return lockRanges.some((range) => {
+        if (!range || typeof range !== "object") return false;
+        const min = Number(range.min);
+        const max = Number(range.max);
+        return Number.isFinite(min) && Number.isFinite(max) && min <= 0 && max >= 0;
+      });
+    }
+
     function inventoryItemCounts() {
       hydrateBridgeData();
       extractItemDetailsFromReact();
@@ -131,8 +142,10 @@
       const counts = Object.create(null);
       for (const item of state.characterItems || []) {
         if (!item || item.itemLocationHrid !== "/item_locations/inventory") continue;
+        if ((Number(item.enhancementLevel) || 0) !== 0) continue;
+        if (!item.itemHrid || isItemLockedAtZero(item.itemHrid)) continue;
         const count = Number(item.count);
-        if (!item.itemHrid || !Number.isFinite(count) || count <= 0) continue;
+        if (!Number.isFinite(count) || count <= 0) continue;
         counts[item.itemHrid] = (counts[item.itemHrid] || 0) + count;
       }
       return counts;
@@ -962,7 +975,9 @@
         guildStatus: state.guildStatus,
         plans: shrineGuidePlans(entries, shrineLevelsByHrid),
         estimate: guideEstimate,
-        creditMaterialPlans: guideCreditMaterialPlans || {}
+        creditMaterialPlans: guideCreditMaterialPlans || {},
+        guildBuffLevelsKnown: state.guildBuffLevels != null,
+        characterItemMarks: state.characterItemMarks || null
       });
       const notices = [
         state.upgradePresetNotice ||

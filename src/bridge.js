@@ -26,10 +26,14 @@
       guildId: "",
       guildName: "",
       characterItems: null,
+      characterItemMarks: null,
+      lastServerError: null,
       characterItemsRevision: 0,
+      characterItemMarksRevision: 0,
       guildBuffLevelsRevision: 0,
       guildPointSummaryRevision: 0,
       guildContextRevision: 0,
+      serverErrorRevision: 0,
       marketOrderBooks: Object.create(null),
       marketOrderBookRevision: 0
     });
@@ -42,13 +46,17 @@
   if (!["unknown", "none", "member"].includes(bridge.guildStatus)) bridge.guildStatus = "unknown";
   if (typeof bridge.guildId !== "string") bridge.guildId = "";
   if (typeof bridge.guildName !== "string") bridge.guildName = "";
+  if (!("characterItemMarks" in bridge)) bridge.characterItemMarks = null;
+  if (!("lastServerError" in bridge)) bridge.lastServerError = null;
   if (!bridge.marketOrderBooks || typeof bridge.marketOrderBooks !== "object")
     bridge.marketOrderBooks = Object.create(null);
   if (!Number.isSafeInteger(bridge.marketOrderBookRevision)) bridge.marketOrderBookRevision = 0;
   if (!Number.isSafeInteger(bridge.characterItemsRevision)) bridge.characterItemsRevision = 0;
+  if (!Number.isSafeInteger(bridge.characterItemMarksRevision)) bridge.characterItemMarksRevision = 0;
   if (!Number.isSafeInteger(bridge.guildBuffLevelsRevision)) bridge.guildBuffLevelsRevision = 0;
   if (!Number.isSafeInteger(bridge.guildPointSummaryRevision)) bridge.guildPointSummaryRevision = 0;
   if (!Number.isSafeInteger(bridge.guildContextRevision)) bridge.guildContextRevision = 0;
+  if (!Number.isSafeInteger(bridge.serverErrorRevision)) bridge.serverErrorRevision = 0;
   if (bridge.marketObserverActive !== true) bridge.marketObserverActive = false;
   bridge.trialHistoryContext = bridge.trialHistoryContext || {};
   bridge.pendingTrialSnapshots = bridge.pendingTrialSnapshots || [];
@@ -350,6 +358,162 @@
     }
   };
 
+  const VALID_ITEM_HRID_PATTERN = /^\/items\/[a-z0-9_]+$/;
+  const VALID_CREDIT_HRID_PATTERN = /^\/items\/(?:green|brown|white|blue|purple|red|silver|gold)_guild_credit$/;
+  const VALID_GUILD_BUFF_HRID_PATTERN = /^\/guild_buffs\/[a-z0-9_]+$/;
+  const MAX_GUILD_EXCHANGE_BATCHES = 1_000_000;
+  const packetListeners = new Set();
+
+  function findLiveGameController(methodName) {
+    return findGameController(methodName, false) || findGameController(methodName, true);
+  }
+
+  function getPrimaryGamePageController() {
+    return (
+      findLiveGameController("handleExchangeGuildCredits") ||
+      findLiveGameController("handleBuyGuildBuff") ||
+      findLiveGameController("handleGoToMarketplace")
+    );
+  }
+
+  function isItemLockedAtZero(itemMarks, itemHrid) {
+    if (!itemMarks || typeof itemMarks !== "object" || typeof itemHrid !== "string" || !itemHrid) return false;
+    const lockRanges = itemMarks[itemHrid]?.lock;
+    if (!Array.isArray(lockRanges)) return false;
+    return lockRanges.some((range) => {
+      if (!range || typeof range !== "object") return false;
+      const min = Number(range.min);
+      const max = Number(range.max);
+      return Number.isFinite(min) && Number.isFinite(max) && min <= 0 && max >= 0;
+    });
+  }
+
+  function normalizeCharacterItemsCollection(collection) {
+    if (Array.isArray(collection)) return collection;
+    if (collection && typeof collection.values === "function" && typeof collection.get === "function") {
+      return Array.from(collection.values());
+    }
+    if (collection && typeof collection === "object") return Object.values(collection);
+    return null;
+  }
+
+  function unlockedUnenhancedInventoryCount(items, itemHrid, itemMarks) {
+    const list = normalizeCharacterItemsCollection(items);
+    if (!list) return null;
+    if (isItemLockedAtZero(itemMarks, itemHrid)) return 0;
+    let total = 0;
+    for (const item of list) {
+      if (!item || item.itemHrid !== itemHrid || item.itemLocationHrid !== "/item_locations/inventory") continue;
+      if ((Number(item.enhancementLevel) || 0) !== 0) continue;
+      const count = Number(item.count);
+      if (Number.isSafeInteger(count) && count > 0) total += count;
+    }
+    return total;
+  }
+
+  function readNumericLevelValue(record) {
+    const raw =
+      record && typeof record === "object"
+        ? (record.level ?? record.currentLevel ?? record.guildBuildingLevel ?? record.buildingLevel)
+        : record;
+    const level = Number(raw);
+    return Number.isSafeInteger(level) && level >= 0 ? level : null;
+  }
+
+  bridge.subscribePacket = function (listener) {
+    if (typeof listener !== "function") return () => {};
+    packetListeners.add(listener);
+    return () => packetListeners.delete(listener);
+  };
+
+  bridge.isItemLocked = function (itemHrid) {
+    if (typeof itemHrid !== "string" || !itemHrid) return false;
+    const node = getPrimaryGamePageController();
+    const marks = (node && node.state && node.state.characterItemMarkDict) || bridge.characterItemMarks;
+    return isItemLockedAtZero(marks, itemHrid);
+  };
+
+  bridge.getActionCapabilities = function () {
+    const exchangeNode = findLiveGameController("handleExchangeGuildCredits");
+    const buffNode = findLiveGameController("handleBuyGuildBuff");
+    const marketNode = findLiveGameController("handleGoToMarketplace");
+    return {
+      canExchangeGuildCredits: Boolean(exchangeNode),
+      canBuyGuildBuff: Boolean(buffNode),
+      canGoToMarketplace: Boolean(marketNode)
+    };
+  };
+
+  bridge.readLiveGuildState = function () {
+    const node = getPrimaryGamePageController();
+    const st = (node && node.state && typeof node.state === "object" && node.state) || null;
+    const hasReactGuild = Boolean(st && Object.hasOwn(st, "guild"));
+    const guildStatus = hasReactGuild ? (st.guild == null ? "none" : "member") : bridge.guildStatus;
+    const liveGuild = hasReactGuild ? st.guild : null;
+    const guildId = String(
+      (liveGuild && (liveGuild.id ?? liveGuild.guildID ?? liveGuild.guildId)) || bridge.guildId || ""
+    );
+    const characterItems =
+      normalizeCharacterItemsCollection(st && (st.characterItemMap || st.characterItems)) ||
+      (Array.isArray(bridge.characterItems) ? bridge.characterItems : null);
+    const characterItemMarks = (st && st.characterItemMarkDict) || bridge.characterItemMarks || null;
+    const guildBuffLevels =
+      (st && (st.characterGuildBuffDict || st.characterGuildBuffMap)) || bridge.guildBuffLevels || null;
+    return {
+      guildStatus,
+      guildId,
+      characterItems,
+      characterItemMarks,
+      guildBuffLevels,
+      capabilities: bridge.getActionCapabilities()
+    };
+  };
+
+  bridge.exchangeGuildCredits = function (itemHrid, creditItemHrid, batchCount) {
+    if (typeof itemHrid !== "string" || !VALID_ITEM_HRID_PATTERN.test(itemHrid)) return false;
+    if (typeof creditItemHrid !== "string" || !VALID_CREDIT_HRID_PATTERN.test(creditItemHrid)) return false;
+    if (!Number.isSafeInteger(batchCount) || batchCount < 1 || batchCount > MAX_GUILD_EXCHANGE_BATCHES) return false;
+    const node = findLiveGameController("handleExchangeGuildCredits");
+    if (!node) return false;
+    const marks = (node.state && node.state.characterItemMarkDict) || bridge.characterItemMarks;
+    if (isItemLockedAtZero(marks, itemHrid)) return false;
+    const rawItems =
+      (node.state && (node.state.characterItemMap || node.state.characterItems)) || bridge.characterItems;
+    const unlockedCount = unlockedUnenhancedInventoryCount(rawItems, itemHrid, marks);
+    if (unlockedCount !== null && unlockedCount <= 0) return false;
+    try {
+      // Force enhancementLevel = 0 so enhanced items can never be exchanged.
+      node.handleExchangeGuildCredits(itemHrid, 0, creditItemHrid, batchCount);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  bridge.buyGuildBuff = function (guildBuffHrid, currentLevel) {
+    if (typeof guildBuffHrid !== "string" || !VALID_GUILD_BUFF_HRID_PATTERN.test(guildBuffHrid)) return false;
+    if (!Number.isSafeInteger(currentLevel) || currentLevel < 0 || currentLevel >= 1000) return false;
+    const node = findLiveGameController("handleBuyGuildBuff");
+    if (!node) return false;
+    const liveBuffs = node.state && (node.state.characterGuildBuffDict || node.state.characterGuildBuffMap);
+    if (liveBuffs && typeof liveBuffs === "object") {
+      const record = Array.isArray(liveBuffs)
+        ? liveBuffs.find((entry) => entry && (entry.guildBuffHrid || entry.hrid) === guildBuffHrid)
+        : Object.hasOwn(liveBuffs, guildBuffHrid)
+          ? liveBuffs[guildBuffHrid]
+          : null;
+      const liveLevel = record == null ? 0 : readNumericLevelValue(record);
+      if (liveLevel !== null && liveLevel !== currentLevel) return false;
+    }
+    try {
+      // Official client signature expects currentLevel (optimistic concurrency check), not currentLevel + 1.
+      node.handleBuyGuildBuff(guildBuffHrid, currentLevel);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
   const profileReaderApi = window.MwiGuildProfileReader || page.MwiGuildProfileReader;
   const profileReader = profileReaderApi?.createReader({
     getController: () => findGameController("handleViewProfile"),
@@ -545,6 +709,18 @@
     if (typeof bridge.onGuildContextUpdated === "function") {
       try {
         bridge.onGuildContextUpdated();
+      } catch (_) {
+        // The observer is optional and must never affect the game socket.
+      }
+    }
+  }
+
+  function publishCharacterItemMarksUpdate() {
+    bridge.characterItemMarksRevision = Math.min(Number.MAX_SAFE_INTEGER, bridge.characterItemMarksRevision + 1);
+    scheduleBridgeDiagnostics();
+    if (typeof bridge.onCharacterItemMarksUpdated === "function") {
+      try {
+        bridge.onCharacterItemMarksUpdated();
       } catch (_) {
         // The observer is optional and must never affect the game socket.
       }
@@ -848,8 +1024,27 @@
     diagnostics.lastMessageAt = Date.now();
     try {
       const message = JSON.parse(rawMessage);
-      diagnostics.lastMessageType = String((message && message.type) || "");
+      const messageType = String((message && message.type) || "");
+      diagnostics.lastMessageType = messageType;
       keepMarketData(message, "websocket");
+      if (message && typeof message === "object") {
+        if (
+          message.characterItemMarkDict &&
+          typeof message.characterItemMarkDict === "object" &&
+          !Array.isArray(message.characterItemMarkDict)
+        ) {
+          bridge.characterItemMarks = message.characterItemMarkDict;
+          publishCharacterItemMarksUpdate();
+        } else if (messageType === "character_item_marks_updated" && typeof message.itemHrid === "string") {
+          const nextMarks = { ...(bridge.characterItemMarks || {}) };
+          if (message.marks && typeof message.marks === "object") nextMarks[message.itemHrid] = message.marks;
+          else if (message.characterItemMark && typeof message.characterItemMark === "object")
+            nextMarks[message.itemHrid] = message.characterItemMark;
+          else delete nextMarks[message.itemHrid];
+          bridge.characterItemMarks = nextMarks;
+          publishCharacterItemMarksUpdate();
+        }
+      }
       // All fields read by keepGuildData contain one of these markers. This
       // conservative raw-text gate also accepts unknown message types/nesting.
       // Escaped keys take the full path so JSON Unicode escapes cannot hide data.
@@ -877,6 +1072,30 @@
             bridge.onTrialStatsUpdated();
           } catch (_) {
             // The observer is optional and must never affect the game socket.
+          }
+        }
+      }
+      if (messageType === "error") {
+        bridge.serverErrorRevision = Math.min(Number.MAX_SAFE_INTEGER, bridge.serverErrorRevision + 1);
+        bridge.lastServerError = {
+          message: String((message && (message.message || message.error || message.errorMessage)) || ""),
+          receivedAt: Date.now(),
+          raw: message
+        };
+        if (typeof bridge.onServerError === "function") {
+          try {
+            bridge.onServerError(bridge.lastServerError);
+          } catch (_) {
+            // The observer is optional and must never affect the game socket.
+          }
+        }
+      }
+      if (packetListeners.size > 0 && messageType) {
+        for (const listener of Array.from(packetListeners)) {
+          try {
+            listener(messageType, message);
+          } catch (_) {
+            // Packet observers must never disrupt socket processing.
           }
         }
       }
@@ -1195,6 +1414,7 @@
     }
     guildPointSubtrees.clear();
     guildPointNodes.clear();
+    packetListeners.clear();
     bridge.cancelPurchasePrefill();
     bridge.cancelGuildCreditNavigation();
     bridge.disposeProfileTooltips();

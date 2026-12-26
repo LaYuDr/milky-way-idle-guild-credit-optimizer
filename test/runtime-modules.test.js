@@ -48,6 +48,8 @@ test("构建入口使用显式且无重复的模块清单并最后启动 userscr
     "src/ui/trial-history-view.js",
     "src/runtime/config.js",
     "src/runtime/upgrade-planning.js",
+    "src/shrine-guide.js",
+    "src/action-stepper.js",
     "src/runtime/storage.js",
     "src/runtime/storage-transfer.js",
     "src/runtime/scheduler.js",
@@ -78,6 +80,7 @@ test("构建入口使用显式且无重复的模块清单并最后启动 userscr
   const userscriptIndex = files.indexOf("src/userscript.js");
   assert.ok(requiredModules.every((file) => files.indexOf(file) < userscriptIndex));
   assert.ok(files.indexOf("src/runtime/config.js") < files.indexOf("src/trial-history.js"));
+  assert.ok(files.indexOf("src/shrine-guide.js") < files.indexOf("src/action-stepper.js"));
   assert.ok(files.indexOf("src/core.js") < files.indexOf("src/runtime/upgrade-planning.js"));
   assert.ok(files.indexOf("src/ui/upgrade-view.js") < files.indexOf("src/ui/settings-view.js"));
   assert.ok(files.indexOf("src/ui/settings-view.js") < files.indexOf("src/ui/panel-shell.js"));

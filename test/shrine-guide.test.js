@@ -584,3 +584,33 @@ test("非信用点材料仍有缺口时不误报可以升级", () => {
   assert.equal(result.status, "blocked");
   assert.deepEqual(result.blockers, [{ itemHrid: "/items/guild_token", missing: 400 }]);
 });
+
+test("库存计数严格排除 +1 强化装备与锁定 +0 物品", () => {
+  const items = [
+    { itemHrid: "/items/beast_hide", itemLocationHrid: "/item_locations/inventory", enhancementLevel: 0, count: 12 },
+    { itemHrid: "/items/beast_hide", itemLocationHrid: "/item_locations/inventory", enhancementLevel: 1, count: 80 }
+  ];
+  assert.equal(guide.inventoryCountForItem(items, "/items/beast_hide"), 12);
+  assert.equal(
+    guide.inventoryCountForItem(items, "/items/beast_hide", { "/items/beast_hide": { lock: [{ min: 0, max: 0 }] } }),
+    0
+  );
+  const result = derive({
+    estimate: { rows: [{ itemHrid: "/items/green_guild_credit", missing: 20 }] },
+    creditMaterialPlans: {
+      "/items/green_guild_credit": {
+        itemHrid: "/items/beast_hide",
+        itemCount: 4,
+        creditCount: 1,
+        batches: 20,
+        requiredItems: 80,
+        actualCredits: 20
+      }
+    },
+    characterItems: items,
+    characterItemMarks: { "/items/beast_hide": { lock: [{ min: 0, max: 0 }] } },
+    modal: { creditItemHrid: "/items/green_guild_credit", selectedItemHrid: "/items/beast_hide" }
+  });
+  assert.equal(result.activeCredit.maxBatches, 0);
+  assert.equal(result.activeCredit.suggestedBatches, 0);
+});

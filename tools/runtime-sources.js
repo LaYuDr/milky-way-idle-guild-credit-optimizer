@@ -18,6 +18,7 @@ module.exports = Object.freeze([
   "src/core.js",
   "src/runtime/upgrade-planning.js",
   "src/shrine-guide.js",
+  "src/action-stepper.js",
   "src/trial-display.js",
   "src/runtime/storage.js",
   "src/runtime/storage-transfer.js",

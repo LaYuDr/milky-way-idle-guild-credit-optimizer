@@ -255,6 +255,12 @@
       return true;
     }
 
+    function setCharacterItemMarks(candidate) {
+      if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
+      state.characterItemMarks = candidate;
+      return true;
+    }
+
     function setGuildBuffLevelsFrom(source) {
       if (!source || typeof source !== "object") return false;
       return setGuildBuffLevels(
@@ -340,6 +346,7 @@
       setGuildPointSummaryFrom,
       setGuildWeekStartAtFrom,
       setCharacterItems,
+      setCharacterItemMarks,
       setGuildBuffLevelsFrom,
       setGuildShrineLevelsFrom,
       setGuildShrineDetailsFrom,

@@ -9,6 +9,7 @@
   const localizationApi = readGlobal("MwiGuildCreditLocalization");
   const buildingDataApi = readGlobal("MwiGuildBuildingData");
   const shrineGuideApi = readGlobal("MwiGuildCreditShrineGuide");
+  const actionStepperApi = readGlobal("MwiGuildActionStepper");
   const configApi = readGlobal("MwiGuildCreditConfig");
   const storageApi = readGlobal("MwiGuildCreditStorage");
   const schedulerApi = readGlobal("MwiGuildCreditScheduler");
@@ -36,6 +37,7 @@
     !localizationApi ||
     !buildingDataApi ||
     !shrineGuideApi ||
+    !actionStepperApi ||
     !configApi ||
     !storageApi ||
     !schedulerApi ||
@@ -118,7 +120,9 @@
     guildShrineLevels: null,
     guildShrineDetails: null,
     characterItems: null,
+    characterItemMarks: null,
     characterItemsBridgeRevision: 0,
+    characterItemMarksBridgeRevision: 0,
     guildBuffLevelsBridgeRevision: 0,
     detectedGameLocale: null,
     panelLocale: null,
@@ -202,6 +206,7 @@
     setItemDetails,
     setGuildBuffDetails,
     setCharacterItems,
+    setCharacterItemMarks,
     setGuildBuffLevelsFrom,
     setGuildShrineLevelsFrom,
     replaceGuildShrineLevels,
@@ -453,6 +458,7 @@
     setItemDetails,
     setGuildBuffDetails,
     setCharacterItems,
+    setCharacterItemMarks,
     setGuildBuffLevelsFrom,
     setGuildShrineLevelsFrom,
     replaceGuildShrineLevels,
@@ -836,14 +842,25 @@
     itemNameForMaterial,
     CREDIT_TYPES,
     shrineGuideApi,
+    actionStepperApi,
+    getBridge: () => window.__mwiGuildCreditBridge,
+    hydrateBridgeData,
+    openMarketplaceForItem,
     refreshGuildUpgrade,
     persistPluginUiState,
     scheduleGuildExchangeAdvisor: (...args) => scheduleGuildExchangeAdvisor(...args),
     guildExchangeMutationObserver: (...args) => guildExchangeMutationObserver(...args),
     findGuildExchangeModal: (...args) => findGuildExchangeModal(...args)
   });
-  const { scheduleShrineGuide, startShrineGuideObserver, stopShrineGuideObserver, setShrineGuideEnabled } =
-    shrineGuideUi;
+  const {
+    scheduleShrineGuide,
+    startShrineGuideObserver,
+    stopShrineGuideObserver,
+    setShrineGuideEnabled,
+    triggerShrineStep,
+    resetShrineStep,
+    disposeShrineStepper
+  } = shrineGuideUi;
 
   const trialHistoryView = trialHistoryViewApi.createTrialHistoryView({
     document,
@@ -898,6 +915,8 @@
     updateGuildTokenCreditPlanButton,
     setGuildTokenBudget,
     setShrineGuideEnabled,
+    triggerShrineStep,
+    resetShrineStep,
     guildBuffEntries,
     currentGuildBuffLevel,
     applyGuildShrineTargets,
@@ -1067,6 +1086,7 @@
     sidebarController.destroy();
     exchangeAdvisorFrameTask.dispose();
     window.clearTimeout(state.refreshTimer);
+    disposeShrineStepper?.();
     stopShrineGuideObserver();
     if (state.exchangeAdvisorRootObserver) state.exchangeAdvisorRootObserver.disconnect();
     if (state.exchangeAdvisorModalObserver) state.exchangeAdvisorModalObserver.disconnect();

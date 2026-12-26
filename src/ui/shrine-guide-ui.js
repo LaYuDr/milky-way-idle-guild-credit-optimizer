@@ -37,6 +37,10 @@
       itemNameForMaterial,
       CREDIT_TYPES,
       shrineGuideApi,
+      actionStepperApi = null,
+      getBridge = () => null,
+      hydrateBridgeData = () => {},
+      openMarketplaceForItem = null,
       refreshGuildUpgrade,
       persistPluginUiState,
       scheduleGuildExchangeAdvisor,
@@ -47,8 +51,188 @@
     const SHRINE_GUIDE_STYLE_ID = "mwi-shrine-guide-native-style";
     const SHRINE_GUIDE_QUANTITY_HINT_ID = "mwi-shrine-guide-quantity-hint";
     const creditColorByHrid = new Map(CREDIT_TYPES);
+    const creditOrder = CREDIT_TYPES.map(([itemHrid]) => itemHrid);
     let autofillInput = null;
     let autofillSignature = "";
+
+    function formatShrineStepperCopy(view) {
+      if (!view) return { label: t("shrineStepIdle"), hint: "", isWarn: false, kind: "" };
+      let label = t("shrineStepIdle");
+      let hint = "";
+      let isWarn = false;
+      let kind = "";
+      if (view.phase === "pending") {
+        label = view.pendingKind === "buy_buff" ? t("shrineStepUpgrading") : t("shrineStepExchanging");
+        kind = view.pendingKind || "pending";
+      } else if (view.phase === "exchange_credit" && view.nextStep) {
+        kind = "exchange_credit";
+        label = t("shrineStepExchange", {
+          credits: formatNumber(view.nextStep.gainCredits),
+          credit: itemNameForMaterial(view.nextStep.creditItemHrid),
+          items: formatNumber(view.nextStep.spendItems),
+          item: itemNameForMaterial(view.nextStep.itemHrid)
+        });
+      } else if (view.phase === "open_market" && view.nextStep) {
+        kind = "open_market";
+        label = t("shrineStepBuyMarket", {
+          items: formatNumber(view.nextStep.buyQuantity),
+          item: itemNameForMaterial(view.nextStep.itemHrid)
+        });
+        if (view.nextStep.hasEnhancedOnly) {
+          hint = t("shrineStepMarketEnhancedOnly");
+          isWarn = true;
+        }
+      } else if (view.phase === "buy_buff" && view.nextStep) {
+        kind = "buy_buff";
+        label = t("shrineStepBuyBuff", {
+          shrine: view.nextStep.label,
+          from: formatNumber(view.nextStep.currentLevel),
+          to: formatNumber(view.nextStep.nextLevel),
+          remaining: formatNumber(view.nextStep.remainingSteps)
+        });
+      } else if (view.phase === "complete") {
+        label = t("shrineStepComplete");
+      } else if (view.phase === "above_cap") {
+        label = t("shrineStepAboveCap");
+      } else if (view.phase === "no_guild") {
+        label = t("shrineStepNoGuild");
+      } else if (view.phase === "no_plans") {
+        label = t("shrineStepNoPlans");
+      } else if (view.phase === "loading") {
+        label = t("shrineStepLoading");
+      } else if (view.phase === "blocked") {
+        label = t("shrineStepBlocked");
+        isWarn = true;
+        const data = view.blockData || {};
+        if (view.blockReason === "item_locked") {
+          hint = t("shrineStepBlockedLocked", { item: itemNameForMaterial(data.itemHrid) });
+        } else if (view.blockReason === "token_reserve") {
+          hint = t("shrineStepBlockedTokenReserve", {
+            reserve: formatNumber(data.reserve),
+            owned: formatNumber(data.owned)
+          });
+        } else if (view.blockReason === "token_shortfall") {
+          hint = t("shrineStepBlockedTokenShortfall", {
+            needed: formatNumber(data.needed),
+            owned: formatNumber(data.owned)
+          });
+        } else if (view.blockReason === "no_material_plan") {
+          hint = t("shrineStepBlockedNoMaterial", { credit: itemNameForMaterial(data.creditItemHrid) });
+        } else if (view.blockReason === "missing_blocker") {
+          const items = (data.blockers || [])
+            .map((entry) => `${itemNameForMaterial(entry.itemHrid)} × ${formatNumber(entry.missing)}`)
+            .join(ui().locale === "zh-CN" ? "、" : ", ");
+          hint = t("shrineStepBlockedBlocker", { items });
+        } else if (view.blockReason === "buff_levels_unknown") {
+          hint = t("shrineStepBlockedBuffUnknown");
+        } else if (view.blockReason === "cap_unknown") {
+          hint = t("shrineStepBlockedCapUnknown");
+        } else if (view.blockReason === "capability_unavailable") {
+          hint = t("shrineStepBlockedUnavailable");
+        }
+      }
+      if (view.notice && view.notice.key) {
+        const noticeValues = { ...(view.notice.values || {}) };
+        if (noticeValues.itemHrid) {
+          noticeValues.item = itemNameForMaterial(noticeValues.itemHrid);
+          delete noticeValues.itemHrid;
+        }
+        if (typeof noticeValues.items === "number") noticeValues.items = formatNumber(noticeValues.items);
+        hint = t(view.notice.key, noticeValues);
+        isWarn = Boolean(view.notice.isWarn);
+      }
+      return { label, hint, isWarn, kind };
+    }
+
+    function buildShrineStepperSnapshot() {
+      hydrateBridgeData();
+      const bridge = getBridge?.() || null;
+      const live = bridge?.readLiveGuildState?.() || null;
+      const context = state.shrineGuideContext || {};
+      const characterItems =
+        (live && Array.isArray(live.characterItems) ? live.characterItems : state.characterItems) || null;
+      const characterItemMarks =
+        (live && live.characterItemMarks) || context.characterItemMarks || state.characterItemMarks || null;
+      const guildBuffLevels = (live && live.guildBuffLevels) || state.guildBuffLevels || null;
+      const guildBuffLevelsKnown =
+        guildBuffLevels != null || context.guildBuffLevelsKnown === true || state.guildBuffLevels != null;
+      const basePlans = Array.isArray(context.plans) ? context.plans : [];
+      const plans = basePlans.map((plan) => {
+        if (!actionStepperApi || !guildBuffLevels) return plan;
+        const liveLevel = actionStepperApi.readBuffLevel(guildBuffLevels, plan.guildBuffHrid);
+        return liveLevel === null ? plan : { ...plan, currentLevel: liveLevel };
+      });
+      const rawEstimate = context.estimate || null;
+      const estimate =
+        actionStepperApi && rawEstimate && Array.isArray(characterItems)
+          ? actionStepperApi.reconcileShrineEstimateWithLiveInventory(rawEstimate, characterItems, characterItemMarks)
+          : rawEstimate;
+      return {
+        guildStatus:
+          (live && live.guildStatus && live.guildStatus !== "unknown" ? live.guildStatus : null) ||
+          context.guildStatus ||
+          state.guildStatus,
+        plans,
+        estimate,
+        creditMaterialPlans: context.creditMaterialPlans || {},
+        creditOrder,
+        characterItems,
+        characterItemMarks,
+        guildBuffLevels,
+        guildBuffLevelsKnown,
+        capabilities: (live && live.capabilities) || bridge?.getActionCapabilities?.() || {}
+      };
+    }
+
+    function updateShrineStepperUi(viewOverride = null) {
+      const panel = state.panel;
+      if (!panel || !shrineStepper) return;
+      const container = panel.querySelector('[data-role="shrine-stepper"]');
+      const actionBtn = panel.querySelector('[data-role="shrine-stepper-action"]');
+      const resetBtn = panel.querySelector('[data-role="shrine-stepper-reset"]');
+      const hintNode = panel.querySelector('[data-role="shrine-stepper-hint"]');
+      if (!container || !actionBtn) return;
+      const view = viewOverride || shrineStepper.getView();
+      container.hidden = !view.visible;
+      container.dataset.phase = view.phase || "idle";
+      const copy = formatShrineStepperCopy(view);
+      setGuideText(actionBtn, copy.label);
+      actionBtn.disabled = !view.canExecute || view.inFlight;
+      actionBtn.dataset.kind = copy.kind;
+      actionBtn.dataset.phase = view.phase || "idle";
+      if (resetBtn) {
+        resetBtn.hidden = !view.canReset;
+        setGuideText(resetBtn, t("shrineStepReset"));
+      }
+      if (hintNode) {
+        setGuideText(hintNode, copy.hint);
+        hintNode.dataset.warn = String(Boolean(copy.isWarn));
+      }
+    }
+
+    const shrineStepper = actionStepperApi
+      ? actionStepperApi.createShrineStepperController({
+          getSnapshot: buildShrineStepperSnapshot,
+          exchangeGuildCredits: (itemHrid, creditItemHrid, batchCount) =>
+            getBridge?.()?.exchangeGuildCredits?.(itemHrid, creditItemHrid, batchCount) === true,
+          buyGuildBuff: (guildBuffHrid, currentLevel) =>
+            getBridge?.()?.buyGuildBuff?.(guildBuffHrid, currentLevel) === true,
+          openMarketplace: (itemHrid, quantity) => {
+            if (typeof openMarketplaceForItem !== "function") return false;
+            openMarketplaceForItem(itemHrid, itemNameForMaterial(itemHrid), quantity);
+            return true;
+          },
+          subscribePacket: (listener) => getBridge?.()?.subscribePacket?.(listener) || (() => {}),
+          onConfirmed: () => {
+            if (state.panel && state.panel.isConnected && !state.panel.hidden) refreshGuildUpgrade(state.panel);
+          },
+          onChange: (view) => updateShrineStepperUi(view),
+          setTimeout: (...args) => window.setTimeout(...args),
+          clearTimeout: (id) => window.clearTimeout(id),
+          setInterval: (...args) => window.setInterval(...args),
+          clearInterval: (id) => window.clearInterval(id)
+        })
+      : null;
 
     function ensureShrineGuideStyle() {
       if (document.getElementById(SHRINE_GUIDE_STYLE_ID)) return;
@@ -375,6 +559,10 @@
       );
       setGuideText(route.querySelector('[data-role="shrine-guide-title"]'), copy.title);
       setGuideText(route.querySelector('[data-role="shrine-guide-detail"]'), copy.detail);
+      if (shrineStepper) {
+        shrineStepper.sync();
+        updateShrineStepperUi();
+      }
     }
 
     function applyShrineGuide(model, modal) {
@@ -480,6 +668,7 @@
         creditMaterialPlans: context.creditMaterialPlans || {},
         creditOrder: CREDIT_TYPES.map(([itemHrid]) => itemHrid),
         characterItems: state.characterItems,
+        characterItemMarks: context.characterItemMarks ?? state.characterItemMarks,
         modal
       });
       state.shrineGuideModel = model;
@@ -600,7 +789,15 @@
       scheduleShrineGuide,
       startShrineGuideObserver,
       stopShrineGuideObserver,
-      setShrineGuideEnabled
+      setShrineGuideEnabled,
+      triggerShrineStep: () => (shrineStepper ? shrineStepper.trigger() : false),
+      resetShrineStep: () => (shrineStepper ? shrineStepper.reset() : false),
+      syncShrineStepper: () => {
+        if (!shrineStepper) return;
+        shrineStepper.sync();
+        updateShrineStepperUi();
+      },
+      disposeShrineStepper: () => shrineStepper?.dispose()
     };
   }
 

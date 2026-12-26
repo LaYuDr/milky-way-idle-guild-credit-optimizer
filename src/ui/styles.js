@@ -1023,6 +1023,20 @@
         #mwi-credit-optimizer .mwi-help-sections dd{min-width:0;margin:0;font-size:13px;line-height:1.65;overflow-wrap:anywhere;color:#b7bfd4}
         #mwi-credit-optimizer .mwi-help-sections dd p{margin:0;font-size:inherit;line-height:inherit;color:inherit}
         #mwi-credit-optimizer .mwi-help-sections dd p+p{margin-top:8px}
+        #mwi-credit-optimizer .mwi-shrine-stepper{grid-column:1/-1;display:grid;gap:4px;min-width:0;padding-top:6px;border-top:1px solid #41465f}
+        #mwi-credit-optimizer .mwi-shrine-stepper-row{display:flex;align-items:stretch;gap:6px;min-width:0}
+        #mwi-credit-optimizer .mwi-shrine-step-btn{flex:1 1 auto;min-width:0;min-height:30px!important;padding:5px 10px!important;border:1px solid #4e7e77!important;background:#244845!important;color:#ebfffb!important;font-size:12px!important;font-weight:600;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+        #mwi-credit-optimizer .mwi-shrine-step-btn:hover:not(:disabled){background:#2d5a56!important;border-color:#63e6c8!important}
+        #mwi-credit-optimizer .mwi-shrine-step-btn[data-kind="buy_buff"]{border-color:#7c70c4!important;background:#352f61!important;color:#f3f0ff!important}
+        #mwi-credit-optimizer .mwi-shrine-step-btn[data-kind="buy_buff"]:hover:not(:disabled){background:#443c7a!important;border-color:#a599ff!important}
+        #mwi-credit-optimizer .mwi-shrine-step-btn[data-kind="open_market"]{border-color:#8a7441!important;background:#453a23!important;color:#fff4dc!important}
+        #mwi-credit-optimizer .mwi-shrine-step-btn[data-kind="open_market"]:hover:not(:disabled){background:#57482a!important;border-color:#d7a64d!important}
+        #mwi-credit-optimizer .mwi-shrine-step-btn:disabled{opacity:.6!important;cursor:default}
+        #mwi-credit-optimizer .mwi-shrine-step-reset{flex:0 0 auto;min-height:30px!important;padding:4px 9px!important;border:1px solid #62688a!important;background:#30344b!important;color:#dce0f5!important;font-size:11px!important;white-space:nowrap}
+        #mwi-credit-optimizer .mwi-shrine-step-reset:hover:not(:disabled){background:#3f4461!important}
+        #mwi-credit-optimizer .mwi-shrine-stepper-hint{min-width:0;color:#b9bdd9;font-size:11px;line-height:1.4;overflow-wrap:anywhere}
+        #mwi-credit-optimizer .mwi-shrine-stepper-hint[data-warn="true"]{color:#f3be7a}
+        #mwi-credit-optimizer .mwi-shrine-stepper-hint:empty{display:none}
 
   `;
 

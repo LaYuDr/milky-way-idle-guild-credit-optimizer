@@ -39,11 +39,25 @@
     };
   }
 
-  function inventoryCountForItem(characterItems, itemHrid) {
+  function isItemLockedAtZero(characterItemMarks, itemHrid) {
+    if (!characterItemMarks || typeof characterItemMarks !== "object" || !itemHrid) return false;
+    const lockRanges = characterItemMarks[itemHrid]?.lock;
+    if (!Array.isArray(lockRanges)) return false;
+    return lockRanges.some((range) => {
+      if (!range || typeof range !== "object") return false;
+      const min = Number(range.min);
+      const max = Number(range.max);
+      return Number.isFinite(min) && Number.isFinite(max) && min <= 0 && max >= 0;
+    });
+  }
+
+  function inventoryCountForItem(characterItems, itemHrid, characterItemMarks = null) {
     if (!Array.isArray(characterItems) || !itemHrid) return null;
+    if (isItemLockedAtZero(characterItemMarks, itemHrid)) return 0;
     let total = 0;
     for (const item of characterItems) {
       if (!item || item.itemHrid !== itemHrid || item.itemLocationHrid !== "/item_locations/inventory") continue;
+      if ((Number(item.enhancementLevel) || 0) !== 0) continue;
       const count = nonNegativeInteger(item.count);
       if (count !== null) total += count;
     }
@@ -163,7 +177,7 @@
         ? Math.floor(modalMaxTargetQuantity / matchedCredit.creditCount)
         : null;
     const ownedItems = matchedCredit
-      ? inventoryCountForItem(settings.characterItems, matchedCredit.recommendedItemHrid)
+      ? inventoryCountForItem(settings.characterItems, matchedCredit.recommendedItemHrid, settings.characterItemMarks)
       : null;
     const inventoryMaxBatches =
       matchedCredit && ownedItems !== null && matchedCredit.itemCount > 0
@@ -198,5 +212,5 @@
     return { ...result, status: "upgrade_shrine" };
   }
 
-  return { deriveShrineGuide, inventoryCountForItem };
+  return { deriveShrineGuide, inventoryCountForItem, isItemLockedAtZero };
 });

@@ -34,6 +34,7 @@
       setItemDetails,
       setGuildBuffDetails,
       setCharacterItems,
+      setCharacterItemMarks,
       setGuildBuffLevelsFrom,
       setGuildShrineLevelsFrom,
       replaceGuildShrineLevels,
@@ -291,6 +292,7 @@
             if ("guildId" in state) state.guildId = "";
             if ("guildName" in state) state.guildName = "";
             state.characterItems = null;
+            state.characterItemMarks = null;
           }
           state.planningCharacterId = stateValue.character.id;
           if (Object.hasOwn(stateValue, "guild")) {
@@ -321,12 +323,23 @@
           found = setGuildBuffLevelsFrom(candidate) || found;
           found = setGuildShrineDetailsFrom(candidate) || found;
           found = setGuildBuildingDetailsFrom(candidate) || found;
+          if (typeof setCharacterItemMarks === "function" && candidate.characterItemMarkDict)
+            found = setCharacterItemMarks(candidate.characterItemMarkDict) || found;
           if (state.guildStatus !== "none") {
             found = setGuildShrineLevelsFrom(candidate) || found;
             found = setGuildBuildingLevelsFrom(candidate) || found;
             found = scanGuildPointFields(candidate, 2, 40, guildPointVisited) || found;
           }
-          found = setCharacterItems(candidate.characterItems) || found;
+          const candidateItems = Array.isArray(candidate.characterItems)
+            ? candidate.characterItems
+            : candidate.characterItemMap &&
+                typeof candidate.characterItemMap.values === "function" &&
+                typeof candidate.characterItemMap.get === "function"
+              ? Array.from(candidate.characterItemMap.values())
+              : candidate.characterItemMap && typeof candidate.characterItemMap === "object"
+                ? Object.values(candidate.characterItemMap)
+                : null;
+          found = setCharacterItems(candidateItems) || found;
           if (
             state.itemDetails &&
             state.guildBuffDetails &&
@@ -411,9 +424,13 @@
       let marketChanged = false;
       bridge.onMarketOrderBooksUpdated = hydrateBridgeData;
       bridge.onCharacterItemsUpdated = hydrateBridgeData;
+      bridge.onCharacterItemMarksUpdated = hydrateBridgeData;
       bridge.onGuildBuffLevelsUpdated = hydrateBridgeData;
       bridge.onGuildPointSummaryUpdated = hydrateBridgeData;
       bridge.onGuildContextUpdated = hydrateBridgeData;
+      if (typeof setCharacterItemMarks === "function" && bridge.characterItemMarks) {
+        setCharacterItemMarks(bridge.characterItemMarks);
+      }
       let guildContextChanged = false;
       if (bridge.guildStatus === "none") {
         guildContextChanged = syncGuildContext({ status: "none" }).changed;
@@ -553,6 +570,14 @@
       ) {
         state.guildBuffLevelsBridgeRevision = guildBuffLevelsRevision;
         scheduleGuildDataRefresh();
+      }
+      const characterItemMarksRevision = Number(bridge.characterItemMarksRevision);
+      if (
+        Number.isSafeInteger(characterItemMarksRevision) &&
+        characterItemMarksRevision > (state.characterItemMarksBridgeRevision || 0)
+      ) {
+        state.characterItemMarksBridgeRevision = characterItemMarksRevision;
+        scheduleInventoryDataRefresh();
       }
       const guildPointSummaryRevision = Number(bridge.guildPointSummaryRevision);
       if (
