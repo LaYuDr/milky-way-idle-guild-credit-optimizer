@@ -69,7 +69,9 @@ const header = `// ==UserScript==
 // @description  银河奶牛公会助手：比较信用点兑换成本，规划神龛升级与公会建设，保存历史试炼统计。
 // @description:en Milky Way Idle Guild Assistant: compare credit exchange costs, plan shrine upgrades and guild construction, and save trial statistics.
 // @match        https://www.milkywayidle.com/*
+// @match        https://milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
+// @match        https://milkywayidlecn.com/*
 // @grant        GM_addElement
 // @grant        unsafeWindow
 // @sandbox      raw
@@ -108,7 +110,9 @@ const loader = `// ==UserScript==
 // @author       柆雨
 // @description  从本机开发服务加载公会助手；仅用于开发和自动测试。
 // @match        https://www.milkywayidle.com/*
+// @match        https://milkywayidle.com/*
 // @match        https://www.milkywayidlecn.com/*
+// @match        https://milkywayidlecn.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @connect      127.0.0.1

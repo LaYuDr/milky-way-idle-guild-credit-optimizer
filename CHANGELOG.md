@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
+## [1.2.95] - 2026-12-31
+
+### Fixed
+
+- 补齐不带 `www.` 的国服与国际服域名匹配（`https://milkywayidlecn.com/*` 与 `https://milkywayidle.com/*`），解决使用裸域名打开游戏时公会助手未加载的问题。
+
 ## [1.2.94] - 2026-12-27
 
 ### Changed

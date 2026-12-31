@@ -55,7 +55,12 @@ test("构建只在正式发布时创建不可变历史归档", (context) => {
   assert.deepEqual(field("author"), ["柆雨"]);
   assert.deepEqual(field("license"), ["MIT"]);
   assert.deepEqual(field("sandbox"), ["raw"]);
-  assert.deepEqual(field("match"), ["https://www.milkywayidle.com/*", "https://www.milkywayidlecn.com/*"]);
+  assert.deepEqual(field("match"), [
+    "https://www.milkywayidle.com/*",
+    "https://milkywayidle.com/*",
+    "https://www.milkywayidlecn.com/*",
+    "https://milkywayidlecn.com/*"
+  ]);
   assert.deepEqual(field("grant"), ["GM_addElement", "unsafeWindow"]);
   assert.deepEqual(field("connect"), []);
   assert.deepEqual(field("antifeature"), []);
